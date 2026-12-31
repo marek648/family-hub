@@ -40,6 +40,32 @@ function parseTripLabel(folderName: string): { place: string; dateBadge: string 
   return { place: folderName, dateBadge: null };
 }
 
+const DESTINATION_COVERS: Record<string, { image: string; subtitle: string }> = {
+  ischgl: { image: '/covers/ischgl.jpg', subtitle: 'Silvretta Arena, Tyrol' },
+  jasna: { image: '/covers/jasna.jpg', subtitle: 'Chopok · Low Tatras, Slovakia' },
+  kitzbuhel: { image: '/covers/kitzbuhel.jpg', subtitle: 'KitzSki · Tyrol, Austria' },
+  semmering: { image: '/covers/semmering.jpg', subtitle: 'Zauberberg · Lower Austria' },
+  skiwelt: { image: '/covers/skiwelt.jpg', subtitle: 'Wilder Kaiser – Brixental' },
+  solden: { image: '/covers/solden.jpg', subtitle: 'Ötztal Glacier · 3,000m Peaks' },
+  others: { image: '/covers/others.jpg', subtitle: 'Slovak Slopes & Winter Trips' },
+  egypt: { image: '/covers/egypt.jpg', subtitle: 'Red Sea Coast, Egypt' },
+  turkey: { image: '/covers/turkey.jpg', subtitle: 'Turquoise Coast, Turkey' },
+};
+
+function getDestinationMeta(place: string): { image: string; subtitle: string } | null {
+  const normalized = place
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  for (const [key, meta] of Object.entries(DESTINATION_COVERS)) {
+    if (normalized === key || normalized.includes(key)) {
+      return meta;
+    }
+  }
+  return null;
+}
+
 export const TripsSection: React.FC<TripsSectionProps> = ({
   season,
   sectionFolder,
@@ -511,41 +537,65 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {trips.map((trip) => {
             const parsed = parseTripLabel(trip.name);
+            const cover = getDestinationMeta(parsed.place);
             return (
               <div
                 key={trip.id}
-                className="group overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-2xs transition hover:border-stone-300 hover:shadow-md"
+                className="group overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-2xs transition hover:border-stone-300 hover:shadow-lg"
               >
                 <button
                   type="button"
                   onClick={() => openTrip(trip)}
-                  className="block w-full text-left"
+                  className="relative block h-48 w-full overflow-hidden text-left"
                 >
-                  <div
-                    className={`flex h-32 flex-col justify-between p-5 ${
-                      isWinter
-                        ? 'bg-gradient-to-br from-sky-900 via-slate-800 to-sky-700 text-white'
-                        : 'bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500 text-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="rounded-full bg-white/20 px-2.5 py-1 text-xs font-semibold backdrop-blur-xs">
+                  {cover ? (
+                    <>
+                      <img
+                        src={cover.image}
+                        alt={parsed.place}
+                        loading="lazy"
+                        className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/20" />
+                    </>
+                  ) : (
+                    <div
+                      className={`absolute inset-0 ${
+                        isWinter
+                          ? 'bg-gradient-to-br from-sky-900 via-slate-800 to-sky-700'
+                          : 'bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500'
+                      }`}
+                    />
+                  )}
+
+                  <div className="relative flex h-full flex-col justify-between p-5 text-white">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full bg-black/35 px-2.5 py-1 text-xs font-semibold backdrop-blur-sm">
                         {isWinter ? '⛷️ Winter' : '🏖️ Summer'}
                       </span>
                       {parsed.dateBadge && (
-                        <span className="rounded-full bg-black/25 px-2.5 py-1 text-xs font-semibold">
+                        <span className="rounded-full bg-black/45 px-2.5 py-1 text-xs font-semibold backdrop-blur-sm">
                           {parsed.dateBadge}
                         </span>
                       )}
                     </div>
-                    <h3 className="text-xl font-bold tracking-tight">{parsed.place}</h3>
+                    <div>
+                      <h3 className="text-2xl font-bold tracking-tight drop-shadow-xs">
+                        {parsed.place}
+                      </h3>
+                      {cover?.subtitle && (
+                        <p className="mt-0.5 text-xs font-medium text-white/85 drop-shadow-xs">
+                          {cover.subtitle}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </button>
 
-                <div className="flex items-center justify-between px-5 py-3.5">
+                <div className="flex items-center justify-between px-5 py-3">
                   <button
                     type="button"
                     onClick={() => openTrip(trip)}
