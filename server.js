@@ -198,6 +198,29 @@ app.post('/api/auth/verify-drive-access', async (req, res) => {
       return res.status(400).json({ authorized: false, error: 'Missing Google Drive access token.' });
     }
 
+    // 0. Check which scopes were actually granted on Google's granular consent screen
+    const tokenInfoRes = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ access_token: driveAccessToken }),
+    });
+    if (tokenInfoRes.ok) {
+      const tokenInfo = await tokenInfoRes.json();
+      const grantedScopes = String(tokenInfo?.scope || '').split(/\s+/);
+      const hasDriveRead =
+        grantedScopes.includes('https://www.googleapis.com/auth/drive.readonly') ||
+        grantedScopes.includes('https://www.googleapis.com/auth/drive');
+      if (!hasDriveRead) {
+        console.warn('verify-drive-access: missing drive.readonly scope for uid', decoded.uid);
+        return res.status(403).json({
+          authorized: false,
+          reason: 'missing_drive_scope',
+          error:
+            'Google Drive permission was not checked on the Google sign-in screen. Tap "Grant Google Drive Access" and check the Google Drive permission box (or "Select all") before clicking Continue.',
+        });
+      }
+    }
+
     // 1. Confirm the Drive token belongs to the same signed-in Google account
     const aboutRes = await fetch(
       'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)',
@@ -212,6 +235,15 @@ app.post('/api/auth/verify-drive-access', async (req, res) => {
         authorized: false,
         reason: 'drive_token_expired',
         error: 'Google Drive session expired. Please sign in again.',
+      });
+    }
+
+    if (aboutRes.status === 403) {
+      return res.status(403).json({
+        authorized: false,
+        reason: 'missing_drive_scope',
+        error:
+          'Google Drive permission was not granted. Tap "Grant Google Drive Access" and check the Google Drive permission box before clicking Continue.',
       });
     }
 
@@ -248,6 +280,7 @@ app.post('/api/auth/verify-drive-access', async (req, res) => {
     const memberRef = adminDb.collection('members').doc(decoded.uid);
 
     if (folderRes.status === 403 || folderRes.status === 404) {
+      console.warn('verify-drive-access: folder access denied/not found', folderRes.status, decoded.uid);
       clearDriveSessionCookie(req, res);
       await memberRef.delete().catch(() => {});
       return res.status(403).json({
