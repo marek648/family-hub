@@ -45,10 +45,14 @@ import {
   setAccessToken,
 } from './services/googleAuth';
 import {
+  checkServerDriveSession,
   clearDriveImageCache,
+  clearServerDriveSession,
   downloadDriveJson,
+  isDriveSessionAvailable,
   listFolderChildren,
   resolveHubSectionFolders,
+  setServerDriveSessionActive,
 } from './services/driveService';
 import { LoginGate } from './components/LoginGate';
 import { RecipesSection } from './components/RecipesSection';
@@ -130,7 +134,7 @@ export const App: React.FC = () => {
   }, []);
 
   const loadDriveSectionFolders = useCallback(async () => {
-    if (!hasValidAccessToken()) return null;
+    if (!isDriveSessionAvailable()) return null;
     try {
       const folders = await resolveHubSectionFolders();
       setSectionFolders(folders);
@@ -155,7 +159,7 @@ export const App: React.FC = () => {
       silent = false
     ) => {
       const recipesFolder = (foldersOverride || sectionFolders).recipes;
-      if (!recipesFolder || !hasValidAccessToken()) {
+      if (!recipesFolder || !isDriveSessionAvailable()) {
         if (!silent) notify('Connect Google Drive first to sync recipes.');
         return;
       }
@@ -263,7 +267,7 @@ export const App: React.FC = () => {
       silent = false
     ) => {
       const settlementsFolder = (foldersOverride || sectionFolders).settlements;
-      if (!settlementsFolder || !hasValidAccessToken()) {
+      if (!settlementsFolder || !isDriveSessionAvailable()) {
         if (!silent) notify('Connect Google Drive first to sync settlements.');
         return;
       }
@@ -332,6 +336,7 @@ export const App: React.FC = () => {
         const idToken = await firebaseUser.getIdToken();
         const res = await fetch('/api/auth/verify-drive-access', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${idToken}`,
@@ -341,6 +346,7 @@ export const App: React.FC = () => {
         const data = await res.json();
         if (!res.ok || !data.authorized) {
           clearAccessToken();
+          setServerDriveSessionActive(false);
           setMember(null);
           setDriveConnected(false);
           setAccessDeniedReason(
@@ -349,6 +355,7 @@ export const App: React.FC = () => {
           return null;
         }
         const verifiedMember = data.member as FamilyMember;
+        setServerDriveSessionActive(true);
         setMember(verifiedMember);
         setAccessDeniedReason(null);
         const folders = await loadDriveSectionFolders();
@@ -384,6 +391,7 @@ export const App: React.FC = () => {
       setUser(u);
       if (!u) {
         clearAccessToken();
+        setServerDriveSessionActive(false);
         clearDriveImageCache();
         setMember(null);
         setDriveConnected(false);
@@ -399,8 +407,11 @@ export const App: React.FC = () => {
         const snap = await getDoc(doc(db, 'members', u.uid));
         if (snap.exists() && snap.data()?.hasDriveAccess === true) {
           setMember(snap.data() as FamilyMember);
-          if (hasValidAccessToken()) {
+          const hasDrive = hasValidAccessToken() || (await checkServerDriveSession());
+          if (hasDrive) {
             await loadDriveSectionFolders();
+          } else {
+            setDriveConnected(false);
           }
         } else {
           setMember(null);
@@ -531,6 +542,7 @@ export const App: React.FC = () => {
   const handleSignOut = async () => {
     clearAccessToken();
     clearDriveImageCache();
+    await clearServerDriveSession();
     autoSyncedRef.current = false;
     setAccessDeniedReason(null);
     setAuthError(null);
