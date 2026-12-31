@@ -1,0 +1,193 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection members (ID: {uid}) -> Server-managed via Firebase Admin SDK after live verification of access to the shared family-hub Google Drive folder. Fields: uid (string <= 128), email (string <= 254), displayName (string <= 120), photoURL (string <= 500), hasDriveAccess (bool), driveRole ('editor'|'viewer'), folderId (string <= 128), folderName (string <= 120), verifiedAt (string <= 64).
+// - Collection recipes (ID: {recipeId}) -> id, title, emoji?, image?, driveImageId?, category, prepTime, servings (1..50), healthRating (1..5), healthNote?, description?, ingredients (list <= 60), steps (list <= 40), createdBy (immutable), createdByName?, createdAt? (immutable), updatedAt.
+// - Collection groceryBases (ID: {baseId}) -> id, name, emoji?, description?, enabledByDefault (bool), items (list <= 100), createdBy (immutable), updatedAt.
+// - Collection shoppingLists (ID: {listId}) -> id, title, sources (list <= 40), items (list <= 200), createdBy (immutable), createdByName? (immutable), createdAt (immutable), updatedAt.
+// - Collection settlements (ID: {settlementId}) -> id, tripName, date, currency, totalCost (0..1000000), notes?, participants (list <= 30), transfers (list <= 60), expenses (list <= 150), createdBy (immutable), updatedAt.
+//
+// Access Matrix:
+// - members/{uid}: get: owner only (request.auth.uid == uid); list/create/update/delete: denied to clients (written exclusively by server Admin SDK after Drive API check).
+// - recipes/{recipeId}: get/list/create/update/delete: verified Drive folder member (isDriveMember()) with strict schema validation and immutable id/createdBy/createdAt.
+// - groceryBases/{baseId}: get/list/create/update/delete: verified Drive folder member (isDriveMember()) with strict schema validation and immutable id/createdBy.
+// - shoppingLists/{listId}: get/list/create/update/delete: verified Drive folder member (isDriveMember()) with strict schema validation and immutable id/createdBy/createdByName/createdAt.
+// - settlements/{settlementId}: get/list/create/update/delete: verified Drive folder member (isDriveMember()) with strict schema validation and immutable id/createdBy.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDriveMember() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('hasDriveAccess', false) == true;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isRequiredString(data, field, maxLen) {
+      return field in data && data[field] is string && data[field].size() > 0 && data[field].size() <= maxLen;
+    }
+
+    function isValidRecipe(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'prepTime', 'servings',
+          'healthRating', 'ingredients', 'steps', 'createdBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'emoji', 'image', 'driveImageId', 'category', 'prepTime',
+          'servings', 'healthRating', 'healthNote', 'description', 'ingredients',
+          'steps', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && isRequiredString(data, 'id', 120)
+        && isRequiredString(data, 'title', 140)
+        && isOptionalString(data, 'emoji', 16)
+        && isOptionalString(data, 'image', 300)
+        && isOptionalString(data, 'driveImageId', 128)
+        && isRequiredString(data, 'category', 40)
+        && isRequiredString(data, 'prepTime', 40)
+        && data.servings is number && data.servings >= 1 && data.servings <= 50
+        && data.healthRating is number && data.healthRating >= 1 && data.healthRating <= 5
+        && isOptionalString(data, 'healthNote', 240)
+        && isOptionalString(data, 'description', 400)
+        && data.ingredients is list && data.ingredients.size() <= 60
+        && data.steps is list && data.steps.size() <= 40
+        && isRequiredString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 120)
+        && isOptionalString(data, 'createdAt', 64)
+        && isRequiredString(data, 'updatedAt', 64);
+    }
+
+    function isValidGroceryBase(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'enabledByDefault', 'items', 'createdBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'emoji', 'description', 'enabledByDefault',
+          'items', 'createdBy', 'updatedAt'
+        ])
+        && isRequiredString(data, 'id', 120)
+        && isRequiredString(data, 'name', 100)
+        && isOptionalString(data, 'emoji', 16)
+        && isOptionalString(data, 'description', 240)
+        && data.enabledByDefault is bool
+        && data.items is list && data.items.size() <= 100
+        && isRequiredString(data, 'createdBy', 128)
+        && isRequiredString(data, 'updatedAt', 64);
+    }
+
+    function isValidShoppingList(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'sources', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'sources', 'items', 'createdBy',
+          'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && isRequiredString(data, 'id', 120)
+        && isRequiredString(data, 'title', 120)
+        && data.sources is list && data.sources.size() <= 40
+        && data.items is list && data.items.size() <= 200
+        && isRequiredString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 120)
+        && isRequiredString(data, 'createdAt', 64)
+        && isRequiredString(data, 'updatedAt', 64);
+    }
+
+    function isValidSettlement(data) {
+      return data.keys().hasAll([
+          'id', 'tripName', 'date', 'currency', 'totalCost',
+          'participants', 'transfers', 'expenses', 'createdBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tripName', 'date', 'currency', 'totalCost', 'notes',
+          'participants', 'transfers', 'expenses', 'createdBy', 'updatedAt'
+        ])
+        && isRequiredString(data, 'id', 120)
+        && isRequiredString(data, 'tripName', 120)
+        && isOptionalString(data, 'date', 40)
+        && isRequiredString(data, 'currency', 10)
+        && data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 1000000
+        && isOptionalString(data, 'notes', 1000)
+        && data.participants is list && data.participants.size() <= 30
+        && data.transfers is list && data.transfers.size() <= 60
+        && data.expenses is list && data.expenses.size() <= 150
+        && isRequiredString(data, 'createdBy', 128)
+        && isRequiredString(data, 'updatedAt', 64);
+    }
+
+    match /members/{uid} {
+      allow get: if isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    match /recipes/{recipeId} {
+      allow get, list: if isDriveMember();
+      allow create: if isDriveMember()
+        && isValidRecipe(request.resource.data)
+        && request.resource.data.id == recipeId
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isDriveMember()
+        && isValidRecipe(request.resource.data)
+        && request.resource.data.id == recipeId
+        && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdByName', 'createdAt']);
+      allow delete: if isDriveMember();
+    }
+
+    match /groceryBases/{baseId} {
+      allow get, list: if isDriveMember();
+      allow create: if isDriveMember()
+        && isValidGroceryBase(request.resource.data)
+        && request.resource.data.id == baseId
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isDriveMember()
+        && isValidGroceryBase(request.resource.data)
+        && request.resource.data.id == baseId
+        && areImmutableFieldsUnchanged(['id', 'createdBy']);
+      allow delete: if isDriveMember();
+    }
+
+    match /shoppingLists/{listId} {
+      allow get, list: if isDriveMember();
+      allow create: if isDriveMember()
+        && isValidShoppingList(request.resource.data)
+        && request.resource.data.id == listId
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isDriveMember()
+        && isValidShoppingList(request.resource.data)
+        && request.resource.data.id == listId
+        && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdByName', 'createdAt']);
+      allow delete: if isDriveMember();
+    }
+
+    match /settlements/{settlementId} {
+      allow get, list: if isDriveMember();
+      allow create: if isDriveMember()
+        && isValidSettlement(request.resource.data)
+        && request.resource.data.id == settlementId
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isDriveMember()
+        && isValidSettlement(request.resource.data)
+        && request.resource.data.id == settlementId
+        && areImmutableFieldsUnchanged(['id', 'createdBy']);
+      allow delete: if isDriveMember();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

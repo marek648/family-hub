@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "Member": {
+      "title": "Family Hub Member",
+      "description": "Server-verified user with confirmed access to the shared family-hub Google Drive folder.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "hasDriveAccess": { "type": "boolean" },
+        "driveRole": { "type": "string", "pattern": "^(editor|viewer)$" },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "folderName": { "type": "string", "maxLength": 120 },
+        "verifiedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "hasDriveAccess", "driveRole", "folderId", "verifiedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Family recipe with ingredients, preparation steps, health rating, and optional Drive photo reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 140 },
+        "emoji": { "type": "string", "maxLength": 16 },
+        "image": { "type": "string", "maxLength": 300 },
+        "driveImageId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 40 },
+        "prepTime": { "type": "string", "maxLength": 40 },
+        "servings": { "type": "number" },
+        "healthRating": { "type": "number" },
+        "healthNote": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 400 },
+        "ingredients": { "type": "array" },
+        "steps": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "category", "prepTime", "servings", "healthRating", "ingredients", "steps", "createdBy", "updatedAt"]
+    },
+    "GroceryBase": {
+      "title": "Grocery Base",
+      "description": "Reusable staple list automatically merged when generating a shopping list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 100 },
+        "emoji": { "type": "string", "maxLength": 16 },
+        "description": { "type": "string", "maxLength": 240 },
+        "enabledByDefault": { "type": "boolean" },
+        "items": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "enabledByDefault", "items", "createdBy", "updatedAt"]
+    },
+    "ShoppingList": {
+      "title": "Shared Shopping List",
+      "description": "Live collaborative grocery list generated from recipes, bases, and quick extras.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 120 },
+        "sources": { "type": "array" },
+        "items": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "sources", "items", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Settlement": {
+      "title": "Trip Settlement",
+      "description": "Shared trip cost breakdown, participant balances, and settlement transfers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "tripName": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "totalCost": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "participants": { "type": "array" },
+        "transfers": { "type": "array" },
+        "expenses": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["tripName", "date", "currency", "totalCost", "participants", "transfers", "expenses", "createdBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/members/{uid}": {
+      "schema": "Member",
+      "description": "Server-verified Drive folder members (written only by backend Admin SDK)"
+    },
+    "/recipes/{recipeId}": {
+      "schema": "Recipe",
+      "description": "Shared family recipes accessible only to verified Drive folder members"
+    },
+    "/groceryBases/{baseId}": {
+      "schema": "GroceryBase",
+      "description": "Reusable grocery staple bases accessible only to verified Drive folder members"
+    },
+    "/shoppingLists/{listId}": {
+      "schema": "ShoppingList",
+      "description": "Collaborative real-time grocery lists accessible only to verified Drive folder members"
+    },
+    "/settlements/{settlementId}": {
+      "schema": "Settlement",
+      "description": "Trip expense settlements and balances accessible only to verified Drive folder members"
+    }
+  }
+}
