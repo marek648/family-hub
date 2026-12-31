@@ -10,9 +10,9 @@ coverage/
 *.map
 *.d.ts
 *.tsbuildinfo
-src/
-tsconfig.json
-vite.config.ts
-eslint.config.js
-firestore.rules
-README.md
+/src/
+/tsconfig.json
+/vite.config.ts
+/eslint.config.js
+/firestore.rules
+/README.md
