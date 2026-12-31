@@ -2,13 +2,11 @@ import { DRIVE_CONFIG } from '../config';
 import { auth } from '../firebase';
 import type { DriveFile } from '../types';
 import {
-  fetchWorkspaceApi,
-  getAccessToken,
-  hasValidAccessToken,
   clearAccessToken,
+  getCachedUploadToken,
+  requestOnDemandUploadToken,
 } from './googleAuth';
 
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const imageObjectUrlCache = new Map<string, string>();
 let serverSessionActive = false;
 
@@ -17,7 +15,7 @@ export function setServerDriveSessionActive(active: boolean): void {
 }
 
 export function isDriveSessionAvailable(): boolean {
-  return hasValidAccessToken() || serverSessionActive;
+  return serverSessionActive;
 }
 
 export function clearDriveImageCache(): void {
@@ -59,6 +57,7 @@ export async function checkServerDriveSession(): Promise<boolean> {
 
 export async function clearServerDriveSession(): Promise<void> {
   serverSessionActive = false;
+  clearAccessToken();
   await fetch('/api/auth/sign-out', {
     method: 'POST',
     credentials: 'same-origin',
@@ -72,8 +71,7 @@ async function fetchBackendDrive(path: string, init: RequestInit = {}): Promise<
   const res = await fetch(path, { ...init, credentials: 'same-origin', headers });
   if (res.status === 401) {
     serverSessionActive = false;
-    clearAccessToken();
-    throw new Error('401 Unauthorized: Google Drive session expired. Please reconnect Drive.');
+    throw new Error('Session expired. Please sign in again.');
   }
   return res;
 }
@@ -82,23 +80,6 @@ export async function listFolderChildren(
   folderId: string,
   options?: { onlyFolders?: boolean; onlyImages?: boolean }
 ): Promise<DriveFile[]> {
-  if (hasValidAccessToken()) {
-    const conditions = [`'${folderId}' in parents`, 'trashed = false'];
-    if (options?.onlyFolders) {
-      conditions.push(`mimeType = '${FOLDER_MIME}'`);
-    } else if (options?.onlyImages) {
-      conditions.push(`mimeType contains 'image/'`);
-    }
-
-    const q = encodeURIComponent(conditions.join(' and '));
-    const fields = encodeURIComponent(
-      'files(id,name,mimeType,modifiedTime,size,webViewLink,thumbnailLink,iconLink)'
-    );
-    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=folder,name&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`;
-    const data = await fetchWorkspaceApi<{ files?: DriveFile[] }>(url, {}, { interactive: false });
-    return data.files || [];
-  }
-
   const params = new URLSearchParams({ folderId });
   if (options?.onlyFolders) params.set('onlyFolders', 'true');
   if (options?.onlyImages) params.set('onlyImages', 'true');
@@ -109,16 +90,6 @@ export async function listFolderChildren(
 }
 
 export async function findSubfolderByName(parentId: string, name: string): Promise<DriveFile | null> {
-  if (hasValidAccessToken()) {
-    const safeName = name.replace(/'/g, "\\'");
-    const q = encodeURIComponent(
-      `'${parentId}' in parents and name = '${safeName}' and mimeType = '${FOLDER_MIME}' and trashed = false`
-    );
-    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,mimeType,webViewLink)&pageSize=5&supportsAllDrives=true&includeItemsFromAllDrives=true`;
-    const data = await fetchWorkspaceApi<{ files?: DriveFile[] }>(url, {}, { interactive: false });
-    return data.files?.[0] || null;
-  }
-
   const params = new URLSearchParams({ folderId: parentId, onlyFolders: 'true', name });
   const res = await fetchBackendDrive(`/api/drive/list?${params.toString()}`);
   if (!res.ok) return null;
@@ -127,22 +98,6 @@ export async function findSubfolderByName(parentId: string, name: string): Promi
 }
 
 export async function downloadDriveJson<T = unknown>(fileId: string): Promise<T> {
-  if (hasValidAccessToken()) {
-    const token = await getAccessToken({ interactive: false });
-    const res = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-      }
-    );
-    if (res.status === 401) {
-      clearAccessToken();
-      throw new Error('401 Unauthorized: Google Drive session expired.');
-    }
-    if (!res.ok) throw new Error(`Unable to read Drive file (${res.status})`);
-    return (await res.json()) as T;
-  }
-
   const res = await fetchBackendDrive(`/api/drive/media/${encodeURIComponent(fileId)}`);
   if (!res.ok) throw new Error(`Unable to read Drive file (${res.status})`);
   return (await res.json()) as T;
@@ -152,23 +107,7 @@ export async function fetchDriveImageUrl(fileId: string): Promise<string> {
   const existing = imageObjectUrlCache.get(fileId);
   if (existing) return existing;
 
-  let res: Response;
-  if (hasValidAccessToken()) {
-    const token = await getAccessToken({ interactive: false });
-    res = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-      }
-    );
-    if (res.status === 401) {
-      clearAccessToken();
-      throw new Error('401 Unauthorized: Google Drive session expired.');
-    }
-  } else {
-    res = await fetchBackendDrive(`/api/drive/media/${encodeURIComponent(fileId)}`);
-  }
-
+  const res = await fetchBackendDrive(`/api/drive/media/${encodeURIComponent(fileId)}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch Drive image (${res.status})`);
   }
@@ -179,21 +118,6 @@ export async function fetchDriveImageUrl(fileId: string): Promise<string> {
 }
 
 export async function createDriveFolder(parentId: string, name: string): Promise<DriveFile> {
-  if (hasValidAccessToken()) {
-    return fetchWorkspaceApi<DriveFile>(
-      'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink&supportsAllDrives=true',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          mimeType: FOLDER_MIME,
-          parents: [parentId],
-        }),
-      },
-      { interactive: false }
-    );
-  }
-
   const res = await fetchBackendDrive('/api/drive/folder', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -203,48 +127,42 @@ export async function createDriveFolder(parentId: string, name: string): Promise
   return (await res.json()) as DriveFile;
 }
 
-export async function uploadFileToDrive(parentId: string, file: File): Promise<DriveFile> {
-  if (hasValidAccessToken()) {
-    const token = await getAccessToken({ interactive: false });
-    const metadata = {
-      name: file.name,
-      parents: [parentId],
-    };
-
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-    form.append('file', file);
-
-    const res = await fetch(
-      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size,webViewLink,thumbnailLink&supportsAllDrives=true',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-      }
-    );
-
-    if (res.status === 401) {
-      clearAccessToken();
-      throw new Error('401 Unauthorized: Google Drive session expired.');
-    }
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Upload failed (${res.status}): ${text.slice(0, 180)}`);
-    }
-    return (await res.json()) as DriveFile;
+async function postDriveUpload(
+  parentId: string,
+  file: File,
+  uploadToken: string | null
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    'Content-Type': file.type || 'application/octet-stream',
+    'X-Parent-Id': parentId,
+    'X-File-Name': encodeURIComponent(file.name),
+    'X-File-Type': file.type || 'application/octet-stream',
+  };
+  if (uploadToken) {
+    headers['X-Drive-Upload-Token'] = uploadToken;
   }
-
-  const res = await fetchBackendDrive('/api/drive/upload', {
+  return fetchBackendDrive('/api/drive/upload', {
     method: 'POST',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-Parent-Id': parentId,
-      'X-File-Name': encodeURIComponent(file.name),
-      'X-File-Type': file.type || 'application/octet-stream',
-    },
+    headers,
     body: file,
   });
+}
+
+export async function uploadFileToDrive(parentId: string, file: File): Promise<DriveFile> {
+  let uploadToken = getCachedUploadToken();
+  let res = await postDriveUpload(parentId, file, uploadToken);
+
+  if (res.status === 409) {
+    const errData = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
+    if (errData.code === 'needs_drive_file_scope') {
+      clearAccessToken();
+      uploadToken = await requestOnDemandUploadToken();
+      res = await postDriveUpload(parentId, file, uploadToken);
+    } else {
+      throw new Error(errData.error || 'Upload conflict.');
+    }
+  }
+
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Upload failed (${res.status}): ${text.slice(0, 180)}`);

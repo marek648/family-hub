@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, ShieldAlert, ExternalLink, LogOut, RefreshCw, CheckSquare } from 'lucide-react';
+import { Lock, ShieldAlert, ExternalLink, LogOut, RefreshCw } from 'lucide-react';
 import { DRIVE_CONFIG } from '../config';
 
 interface LoginGateProps {
@@ -7,11 +7,10 @@ interface LoginGateProps {
   verifying: boolean;
   signedInEmail?: string | null;
   accessDeniedReason?: string | null;
-  missingDriveScope?: boolean;
   errorMessage?: string | null;
   showBrowserFallback: boolean;
   standaloneUrl: string;
-  onSignIn: (forceConsent?: boolean) => void;
+  onSignIn: () => void;
   onSignOut: () => void;
 }
 
@@ -20,7 +19,6 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   verifying,
   signedInEmail,
   accessDeniedReason,
-  missingDriveScope = false,
   errorMessage,
   showBrowserFallback,
   standaloneUrl,
@@ -51,36 +49,11 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                 <span className="font-medium text-stone-900">{DRIVE_CONFIG.rootFolderName}</span>{' '}
                 folder.
               </p>
-              <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-emerald-800">
-                <CheckSquare className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>
-                  On Google&apos;s permission screen, check the <strong>Google Drive</strong> box
-                  (or <strong>Select all</strong>) before clicking Continue.
-                </span>
-              </p>
             </div>
           </div>
         </div>
 
-        {missingDriveScope && (
-          <div
-            role="alert"
-            className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
-          >
-            <div className="flex items-start gap-2.5">
-              <CheckSquare className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-              <div>
-                <p className="font-semibold text-amber-950">Google Drive checkbox wasn&apos;t ticked</p>
-                <p className="mt-1 text-xs leading-relaxed">
-                  {accessDeniedReason ||
-                    'Please tap "Grant Google Drive Access" below and check the Google Drive permission box (or "Select all") on Google\'s screen.'}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {accessDeniedReason && !missingDriveScope && (
+        {accessDeniedReason && (
           <div
             role="alert"
             className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
@@ -115,7 +88,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
           <button
             type="button"
             disabled={loading || verifying}
-            onClick={() => onSignIn(missingDriveScope)}
+            onClick={onSignIn}
             className="gsi-material-button flex min-h-[48px] w-full items-center justify-center gap-3 rounded-xl border border-stone-300 bg-white px-5 py-3 text-sm font-semibold text-stone-800 shadow-xs transition hover:bg-stone-50 active:scale-[0.99] disabled:opacity-60"
           >
             <svg
@@ -144,14 +117,12 @@ export const LoginGate: React.FC<LoginGateProps> = ({
             </svg>
             <span>
               {verifying
-                ? 'Verifying Google Drive folder access...'
+                ? 'Verifying family folder access...'
                 : loading
                   ? 'Checking session...'
-                  : missingDriveScope
-                    ? 'Grant Google Drive Access'
-                    : accessDeniedReason
-                      ? 'Try Again with Google'
-                      : 'Sign in with Google'}
+                  : accessDeniedReason
+                    ? 'Try Again with Google'
+                    : 'Sign in with Google'}
             </span>
           </button>
 

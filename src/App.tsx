@@ -35,17 +35,8 @@ import type {
   Settlement,
   ShoppingList,
 } from './types';
+import { clearAccessToken } from './services/googleAuth';
 import {
-  SCOPES,
-  clearAccessToken,
-  getAccessToken,
-  hasValidAccessToken,
-  initGoogleAuth,
-  isGsiClientConfigured,
-  setAccessToken,
-} from './services/googleAuth';
-import {
-  checkServerDriveSession,
   clearDriveImageCache,
   clearServerDriveSession,
   downloadDriveJson,
@@ -74,7 +65,6 @@ export const App: React.FC = () => {
   const [authLoading, setAuthLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [accessDeniedReason, setAccessDeniedReason] = useState<string | null>(null);
-  const [missingDriveScope, setMissingDriveScope] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showBrowserFallback, setShowBrowserFallback] = useState(false);
 
@@ -132,7 +122,6 @@ export const App: React.FC = () => {
     if (window.self !== window.top) {
       setShowBrowserFallback(true);
     }
-    initGoogleAuth();
   }, []);
 
   const loadDriveSectionFolders = useCallback(async () => {
@@ -328,12 +317,11 @@ export const App: React.FC = () => {
     [sectionFolders, notify]
   );
 
-  // Verify Drive folder access through backend Admin SDK
+  // Verify Drive folder membership through backend Service Account + Admin SDK
   const verifyDriveAccess = useCallback(
-    async (firebaseUser: User, driveAccessToken: string) => {
+    async (firebaseUser: User) => {
       setVerifying(true);
       setAccessDeniedReason(null);
-      setMissingDriveScope(false);
       setAuthError(null);
       try {
         const idToken = await firebaseUser.getIdToken();
@@ -344,7 +332,7 @@ export const App: React.FC = () => {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${idToken}`,
           },
-          body: JSON.stringify({ driveAccessToken }),
+          body: JSON.stringify({}),
         });
         const data = await res.json();
         if (!res.ok || !data.authorized) {
@@ -352,7 +340,6 @@ export const App: React.FC = () => {
           setServerDriveSessionActive(false);
           setMember(null);
           setDriveConnected(false);
-          setMissingDriveScope(data.reason === 'missing_drive_scope');
           setAccessDeniedReason(
             data.error || 'Your Google account does not have access to the family-hub folder.'
           );
@@ -361,7 +348,6 @@ export const App: React.FC = () => {
         const verifiedMember = data.member as FamilyMember;
         setServerDriveSessionActive(true);
         setMember(verifiedMember);
-        setMissingDriveScope(false);
         setAccessDeniedReason(null);
         const folders = await loadDriveSectionFolders();
 
@@ -390,7 +376,7 @@ export const App: React.FC = () => {
     [loadDriveSectionFolders, syncRecipesFromDrive, syncSettlementsFromDrive]
   );
 
-  // Firebase Auth listener
+  // Firebase Auth listener — verifies Drive folder membership automatically on load
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
       setUser(u);
@@ -414,27 +400,17 @@ export const App: React.FC = () => {
       }
 
       try {
-        const snap = await getDoc(doc(db, 'members', u.uid));
-        if (snap.exists() && snap.data()?.hasDriveAccess === true) {
-          setMember(snap.data() as FamilyMember);
-          const hasDrive = hasValidAccessToken() || (await checkServerDriveSession());
-          if (hasDrive) {
-            await loadDriveSectionFolders();
-          } else {
-            setDriveConnected(false);
-          }
-        } else {
-          setMember(null);
-        }
+        await verifyDriveAccess(u);
       } catch (err) {
-        console.error('Failed to check member status:', err);
+        console.error('Failed to verify member status:', err);
         setMember(null);
+        setDriveConnected(false);
       } finally {
         setAuthLoading(false);
       }
     });
     return () => unsubAuth();
-  }, [loadDriveSectionFolders]);
+  }, [verifyDriveAccess]);
 
   // Attach Firestore realtime listeners ONLY when user is authenticated & verified Drive member
   useEffect(() => {
@@ -495,7 +471,7 @@ export const App: React.FC = () => {
     };
   }, [user, member]);
 
-  const handleSignIn = async (forceConsent = false) => {
+  const handleSignIn = async () => {
     const standaloneUrl = new URL(window.location.href);
     if (standaloneUrl.hostname === '127.0.0.1') {
       standaloneUrl.hostname = 'localhost';
@@ -506,31 +482,15 @@ export const App: React.FC = () => {
     signingInRef.current = true;
     setAuthError(null);
     setAccessDeniedReason(null);
-    setMissingDriveScope(false);
     try {
+      // Plain Google Sign-In (basic profile & email only — no restricted Drive scopes!)
       const provider = new GoogleAuthProvider();
-      for (const scope of SCOPES) {
-        provider.addScope(scope);
-      }
       provider.setCustomParameters({
-        prompt: forceConsent ? 'consent' : 'select_account',
-        include_granted_scopes: 'true',
+        prompt: 'select_account',
       });
 
       const result = await signInWithPopup(auth, provider);
-      const cred = GoogleAuthProvider.credentialFromResult(result);
-      const driveToken = cred?.accessToken;
-
-      if (!driveToken) {
-        setMissingDriveScope(true);
-        setAccessDeniedReason(
-          'Google Drive permission was not granted. Tap "Grant Google Drive Access" and check the Google Drive permission box (or "Select all").'
-        );
-        return;
-      }
-
-      setAccessToken(driveToken);
-      await verifyDriveAccess(result.user, driveToken);
+      await verifyDriveAccess(result.user);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (POPUP_FALLBACK_CODES.has(code)) {
@@ -545,15 +505,12 @@ export const App: React.FC = () => {
   const handleReconnectDrive = async () => {
     if (!user) return handleSignIn();
     try {
-      if (isGsiClientConfigured()) {
-        const token = await getAccessToken({ interactive: true });
-        await verifyDriveAccess(user, token);
-        notify('Google Drive reconnected!');
-        return;
+      const verified = await verifyDriveAccess(user);
+      if (verified) {
+        notify('Google Drive synced!');
       }
-      await handleSignIn(false);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not reconnect Google Drive.');
+      notify(err instanceof Error ? err.message : 'Could not sync Google Drive.');
     }
   };
 
@@ -563,7 +520,6 @@ export const App: React.FC = () => {
     await clearServerDriveSession();
     autoSyncedRef.current = false;
     setAccessDeniedReason(null);
-    setMissingDriveScope(false);
     setAuthError(null);
     await signOut(auth);
   };
@@ -581,7 +537,6 @@ export const App: React.FC = () => {
         verifying={verifying}
         signedInEmail={user?.email}
         accessDeniedReason={accessDeniedReason}
-        missingDriveScope={missingDriveScope}
         errorMessage={authError}
         showBrowserFallback={showBrowserFallback}
         standaloneUrl={standaloneUrl}
