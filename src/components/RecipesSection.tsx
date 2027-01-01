@@ -193,7 +193,19 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [formPhotoFile, setFormPhotoFile] = useState<File | null>(null);
   const [savingRecipe, setSavingRecipe] = useState(false);
 
-  // Add Base staple form
+  // Add / Edit Base modal state
+  const [showBaseForm, setShowBaseForm] = useState(false);
+  const [editingBase, setEditingBase] = useState<GroceryBase | null>(null);
+  const [baseFormName, setBaseFormName] = useState('');
+  const [baseFormEmoji, setBaseFormEmoji] = useState('🧺');
+  const [baseFormDesc, setBaseFormDesc] = useState('');
+  const [baseFormEnabledDefault, setBaseFormEnabledDefault] = useState(false);
+  const [baseFormItems, setBaseFormItems] = useState<
+    { name: string; amount: string; unit: string; aisle: string }[]
+  >([{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]);
+  const [savingBase, setSavingBase] = useState(false);
+
+  // Quick Add Base & staple form
   const [newBaseName, setNewBaseName] = useState('');
   const [newBaseEmoji, setNewBaseEmoji] = useState('🧺');
   const [newBaseDesc, setNewBaseDesc] = useState('');
@@ -695,15 +707,122 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     }
   };
 
+  const handleAdjustBaseItemAmount = async (base: GroceryBase, index: number, direction: -1 | 1) => {
+    const targetItem = base.items[index];
+    if (!targetItem) return;
+    const unitLower = (targetItem.unit || '').toLowerCase();
+    const step = unitLower === 'g' || unitLower === 'ml' ? 50 : 1;
+    const nextAmount = Math.round((Number(targetItem.amount) + direction * step) * 100) / 100;
+    if (nextAmount <= 0) {
+      await handleRemoveStapleFromBase(base, index);
+      return;
+    }
+    const updatedItems = base.items.map((item, idx) =>
+      idx === index ? { ...item, amount: nextAmount } : item
+    );
+    try {
+      await updateDoc(doc(db, 'groceryBases', base.id), {
+        items: updatedItems,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `groceryBases/${base.id}`);
+    }
+  };
+
+  const openAddBaseModal = () => {
+    setEditingBase(null);
+    setBaseFormName('');
+    setBaseFormEmoji('🧺');
+    setBaseFormDesc('');
+    setBaseFormEnabledDefault(false);
+    setBaseFormItems([{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]);
+    setShowBaseForm(true);
+  };
+
+  const openEditBaseModal = (base: GroceryBase) => {
+    setEditingBase(base);
+    setBaseFormName(base.name || '');
+    setBaseFormEmoji(base.emoji || '🧺');
+    setBaseFormDesc(base.description || '');
+    setBaseFormEnabledDefault(Boolean(base.enabledByDefault));
+    setBaseFormItems(
+      base.items.length
+        ? base.items.map((i) => ({
+            name: i.name,
+            amount: String(i.amount ?? 1),
+            unit: i.unit || 'pcs',
+            aisle: i.aisle || 'Pantry',
+          }))
+        : [{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]
+    );
+    setShowBaseForm(true);
+  };
+
+  const closeBaseForm = () => {
+    setShowBaseForm(false);
+    setEditingBase(null);
+  };
+
+  const handleSaveBase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!baseFormName.trim()) return;
+    setSavingBase(true);
+    const isEditing = Boolean(editingBase);
+    const id = editingBase
+      ? editingBase.id
+      : `${slugify(baseFormName)}-${Date.now().toString(36).slice(-4)}`;
+    const cleanItems: Ingredient[] = baseFormItems
+      .filter((i) => i.name.trim())
+      .slice(0, 100)
+      .map((i) => {
+        const parsed = Number(i.amount);
+        return {
+          name: i.name.trim(),
+          amount: Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
+          unit: i.unit.trim() || 'pcs',
+          aisle: i.aisle || 'Pantry',
+        };
+      });
+
+    // Preserve immutable id & createdBy on update per firestore.rules
+    const baseDoc: GroceryBase = {
+      id,
+      name: baseFormName.trim().slice(0, 100),
+      emoji: (baseFormEmoji.trim() || '🧺').slice(0, 16),
+      description: (baseFormDesc.trim() || 'Shared family grocery staples').slice(0, 240),
+      enabledByDefault: baseFormEnabledDefault,
+      items: cleanItems,
+      createdBy: editingBase?.createdBy || member.uid,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      await setDoc(doc(db, 'groceryBases', id), baseDoc);
+      closeBaseForm();
+      onNotify(
+        isEditing ? `Saved changes to "${baseDoc.name}"!` : `Created grocery base "${baseDoc.name}"!`
+      );
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        isEditing ? OperationType.UPDATE : OperationType.CREATE,
+        `groceryBases/${id}`
+      );
+    } finally {
+      setSavingBase(false);
+    }
+  };
+
   const handleCreateBase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newBaseName.trim()) return;
     const id = `${slugify(newBaseName)}-${Date.now().toString(36).slice(-4)}`;
     const newBase: GroceryBase = {
       id,
-      name: newBaseName.trim(),
-      emoji: newBaseEmoji.trim() || '🧺',
-      description: newBaseDesc.trim() || 'Shared family grocery staples',
+      name: newBaseName.trim().slice(0, 100),
+      emoji: (newBaseEmoji.trim() || '🧺').slice(0, 16),
+      description: (newBaseDesc.trim() || 'Shared family grocery staples').slice(0, 240),
       enabledByDefault: false,
       items: [],
       createdBy: member.uid,
@@ -1067,6 +1186,23 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       {/* BASES SUB-TAB */}
       {subTab === 'bases' && (
         <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-stone-900">Reusable Grocery Bases</h2>
+              <p className="text-xs text-stone-500">
+                Toggle which staple lists are included by default, adjust quantities inline, or edit any base.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddBaseModal}
+              className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1f6f54] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#175741]"
+            >
+              <Plus className="h-4 w-4" />
+              New Base
+            </button>
+          </div>
+
           <div className="grid gap-4 md:grid-cols-2">
             {bases.map((base) => {
               const enabled = isBaseEnabled(base);
@@ -1078,13 +1214,13 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <h3 className="text-base font-bold text-stone-900">
                         {base.emoji} {base.name}
                       </h3>
                       <p className="mt-0.5 text-xs text-stone-500">{base.description}</p>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -1100,8 +1236,18 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => openEditBaseModal(base)}
+                        aria-label={`Edit ${base.name}`}
+                        title="Edit base & items"
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-stone-200 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => requestDeleteBase(base)}
                         aria-label={`Delete ${base.name}`}
+                        title="Delete base"
                         className="flex h-[38px] w-[38px] items-center justify-center rounded-xl text-stone-400 hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -1111,27 +1257,46 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
 
                   <ul className="mt-3 divide-y divide-stone-100">
                     {base.items.length === 0 ? (
-                      <li className="py-2 text-xs text-stone-400">No items yet.</li>
+                      <li className="py-2 text-xs text-stone-400">No items yet — click Edit to add items.</li>
                     ) : (
                       base.items.map((item, idx) => (
                         <li
                           key={`${item.name}-${idx}`}
-                          className="flex items-center justify-between py-2 text-sm"
+                          className="flex items-center justify-between gap-2 py-2 text-sm"
                         >
-                          <div>
+                          <div className="min-w-0">
                             <span className="font-medium text-stone-800">{item.name}</span>
                             <span className="ml-2 text-xs text-stone-500">
                               {formatAmount(item.amount, item.unit)} · {item.aisle}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveStapleFromBase(base, idx)}
-                            className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600"
-                            aria-label={`Remove ${item.name}`}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleAdjustBaseItemAmount(base, idx, -1)}
+                              aria-label={`Decrease ${item.name}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                            >
+                              −
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAdjustBaseItemAmount(base, idx, 1)}
+                              aria-label={`Increase ${item.name}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                            >
+                              +
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStapleFromBase(base, idx)}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600"
+                              aria-label={`Remove ${item.name}`}
+                              title="Remove item"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </li>
                       ))
                     )}
@@ -2017,6 +2182,206 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 className="min-h-[44px] rounded-xl bg-[#1f6f54] px-5 text-sm font-semibold text-white hover:bg-[#175741]"
               >
                 Create List
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ADD / EDIT GROCERY BASE MODAL */}
+      {showBaseForm && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveBase}
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
+              <h2 className="text-lg font-bold text-stone-900">
+                {editingBase ? `Edit Grocery Base` : 'New Grocery Base'}
+              </h2>
+              <button
+                type="button"
+                onClick={closeBaseForm}
+                aria-label="Close base editor"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto p-6">
+              <div className="grid gap-3 sm:grid-cols-6">
+                <input
+                  type="text"
+                  value={baseFormEmoji}
+                  onChange={(e) => setBaseFormEmoji(e.target.value)}
+                  maxLength={4}
+                  aria-label="Base emoji"
+                  placeholder="🧺"
+                  className="min-h-[44px] rounded-xl border border-stone-200 px-3 text-center text-lg"
+                />
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={baseFormName}
+                  onChange={(e) => setBaseFormName(e.target.value)}
+                  placeholder="Base name (e.g. Weekly Groceries) *"
+                  className="min-h-[44px] rounded-xl border border-stone-200 px-3.5 text-sm sm:col-span-5"
+                />
+              </div>
+
+              <input
+                type="text"
+                maxLength={240}
+                value={baseFormDesc}
+                onChange={(e) => setBaseFormDesc(e.target.value)}
+                placeholder="Short description..."
+                className="min-h-[44px] w-full rounded-xl border border-stone-200 px-3.5 text-sm"
+              />
+
+              <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-stone-200 bg-stone-50/80 px-4 py-2.5 text-sm text-stone-800">
+                <input
+                  type="checkbox"
+                  checked={baseFormEnabledDefault}
+                  onChange={(e) => setBaseFormEnabledDefault(e.target.checked)}
+                  className="h-4 w-4 accent-[#1f6f54]"
+                />
+                <span className="font-medium">Included by default in new shopping lists</span>
+              </label>
+
+              {/* Interactive Items Builder */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="text-xs font-bold tracking-wider text-stone-500 uppercase">
+                    Base Items ({baseFormItems.length})
+                  </label>
+                  <button
+                    type="button"
+                    disabled={baseFormItems.length >= 100}
+                    onClick={() =>
+                      setBaseFormItems((prev) => [
+                        ...prev,
+                        { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                      ])
+                    }
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#1f6f54] hover:bg-emerald-50 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Item
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {baseFormItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-12 items-center gap-1.5 rounded-xl border border-stone-100 bg-stone-50/70 p-2"
+                    >
+                      <input
+                        type="text"
+                        value={item.name}
+                        onChange={(e) =>
+                          setBaseFormItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
+                          )
+                        }
+                        placeholder="Item name (e.g. Greek yogurt)"
+                        aria-label={`Item ${idx + 1} name`}
+                        className="col-span-12 min-h-[40px] rounded-lg border border-stone-200 bg-white px-2.5 text-sm sm:col-span-5 sm:text-xs"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={item.amount}
+                        onChange={(e) =>
+                          setBaseFormItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row))
+                          )
+                        }
+                        placeholder="Qty"
+                        aria-label={`Item ${idx + 1} amount`}
+                        className="col-span-3 min-h-[40px] rounded-lg border border-stone-200 bg-white px-2 text-sm sm:col-span-2 sm:text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={item.unit}
+                        onChange={(e) =>
+                          setBaseFormItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, unit: e.target.value } : row))
+                          )
+                        }
+                        placeholder="pcs / g / pack"
+                        aria-label={`Item ${idx + 1} unit`}
+                        className="col-span-3 min-h-[40px] rounded-lg border border-stone-200 bg-white px-2 text-sm sm:col-span-2 sm:text-xs"
+                      />
+                      <select
+                        value={item.aisle}
+                        onChange={(e) =>
+                          setBaseFormItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, aisle: e.target.value } : row))
+                          )
+                        }
+                        aria-label={`Item ${idx + 1} aisle`}
+                        className="col-span-4 min-h-[40px] rounded-lg border border-stone-200 bg-white px-1.5 text-xs sm:col-span-2"
+                      >
+                        {AISLES.map((a) => (
+                          <option key={a} value={a}>
+                            {a}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBaseFormItems((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label={`Remove item ${idx + 1}`}
+                        title="Remove item"
+                        className="col-span-2 flex min-h-[40px] items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600 sm:col-span-1"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={baseFormItems.length >= 100}
+                  onClick={() =>
+                    setBaseFormItems((prev) => [
+                      ...prev,
+                      { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                    ])
+                  }
+                  className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white text-xs font-semibold text-[#1f6f54] transition hover:border-[#1f6f54] hover:bg-emerald-50/50 disabled:opacity-40"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Item
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-stone-200 bg-stone-50 px-6 py-4">
+              <button
+                type="button"
+                onClick={closeBaseForm}
+                className="min-h-[44px] rounded-xl border border-stone-200 bg-white px-4 text-sm font-medium text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingBase}
+                className="min-h-[44px] rounded-xl bg-[#1f6f54] px-5 text-sm font-semibold text-white hover:bg-[#175741] disabled:opacity-50"
+              >
+                {savingBase ? 'Saving...' : editingBase ? 'Save Changes' : 'Create Base'}
               </button>
             </div>
           </form>
