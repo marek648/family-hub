@@ -18,10 +18,11 @@ Private family web hub for **Recipes & Shared Grocery Lists**, **Winter Trips**,
 Family Hub is also a remote [MCP](https://modelcontextprotocol.io) server at `https://<your-domain>/mcp`, so Claude and other assistants can do what the app does.
 
 **Connect**
-- Claude (web, desktop, phone): Settings → Connectors → Add custom connector → paste the `/mcp` address.
+- Until someone has connected an assistant, the app shows them a **Connect Claude** banner and a pulsing robot icon. The button opens Claude with the connector already filled in; they confirm it there and press **Allow access**.
 - Claude Code: `claude mcp add --transport http family-hub https://<your-domain>/mcp`, then `/mcp` to sign in.
+- Other assistants: add the `/mcp` address as a remote MCP server.
 
-The address and the list of connected assistants (with a Disconnect button) are behind the robot icon in the app.
+The robot icon leads to `/connect`, with these steps and the list of connected assistants (with a Disconnect button).
 
 **Tools**
 

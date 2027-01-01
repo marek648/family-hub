@@ -51,10 +51,14 @@ import {
   resolveHubSectionFolders,
   setServerDriveSessionActive,
 } from './services/driveService';
+import { useMcpStatus } from './services/mcpConnections';
+import { ConnectBanner } from './components/ConnectBanner';
 import { LoginGate } from './components/LoginGate';
 import { RecipesSection } from './components/RecipesSection';
 import { TripsSection } from './components/TripsSection';
 import { SettlementsSection } from './components/SettlementsSection';
+
+const CONNECT_BANNER_HIDDEN_KEY = 'fh_connect_banner_hidden';
 
 type MainTab = 'recipes' | 'winter' | 'summer' | 'settlements';
 
@@ -108,6 +112,16 @@ export const App: React.FC = () => {
       ? initialTabParam
       : 'recipes'
   );
+
+  const { status: mcpStatus } = useMcpStatus(member?.hasDriveAccess ? user : null);
+  const needsAssistant = mcpStatus?.connections.length === 0;
+  const [bannerHidden, setBannerHidden] = useState(
+    () => localStorage.getItem(CONNECT_BANNER_HIDDEN_KEY) === '1'
+  );
+  const hideBanner = () => {
+    localStorage.setItem(CONNECT_BANNER_HIDDEN_KEY, '1');
+    setBannerHidden(true);
+  };
 
   const autoSyncedRef = useRef(false);
   const signingInRef = useRef(false);
@@ -625,11 +639,21 @@ export const App: React.FC = () => {
 
             <a
               href="/connect"
-              title="Connect an AI assistant"
-              aria-label="Connect an AI assistant"
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+              title={needsAssistant ? 'Connect an AI assistant' : 'AI assistants'}
+              aria-label={needsAssistant ? 'Connect an AI assistant' : 'AI assistants'}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                needsAssistant
+                  ? 'border-[#1f6f54] bg-[#1f6f54] text-white hover:bg-[#175741]'
+                  : 'border-stone-200 text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+              }`}
             >
-              <Bot className="h-4 w-4" />
+              {needsAssistant && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-xl bg-[#1f6f54] opacity-40 motion-safe:animate-ping"
+                />
+              )}
+              <Bot className="relative h-4 w-4" />
             </a>
 
             <button
@@ -647,6 +671,10 @@ export const App: React.FC = () => {
 
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        {mcpStatus && needsAssistant && !bannerHidden && (
+          <ConnectBanner serverUrl={mcpStatus.serverUrl} onHide={hideBanner} />
+        )}
+
         {activeTab === 'recipes' && (
           <RecipesSection
             member={member}

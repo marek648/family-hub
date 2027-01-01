@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Bot, Check, Copy, ShieldAlert, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Bot, Check, CheckCircle2, ChevronRight, Copy, ExternalLink, ShieldAlert, Trash2 } from 'lucide-react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -8,6 +8,12 @@ import {
   type User,
 } from 'firebase/auth';
 import { auth } from '../firebase';
+import {
+  claudeInstallUrl,
+  mcpApi,
+  useMcpStatus,
+  type McpConnection,
+} from '../services/mcpConnections';
 
 interface ConnectRequest {
   clientName: string;
@@ -15,25 +21,10 @@ interface ConnectRequest {
   isLocalApp: boolean;
 }
 
-interface Connection {
-  id: string;
-  clientName: string;
-  createdAt: string;
-}
-
 const PRIMARY_BUTTON =
   'flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#1f6f54] px-5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#175741] disabled:opacity-50';
 const SECONDARY_BUTTON =
   'flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-5 text-sm font-semibold text-stone-800 transition hover:bg-stone-50 disabled:opacity-50';
-
-async function api<T>(path: string, user: User | null, method = 'GET'): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
-  const res = await fetch(`/api/mcp/${path}`, { method, headers });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status}).`);
-  return data;
-}
 
 const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : 'Something went wrong. Please try again.';
@@ -127,7 +118,7 @@ const Consent: React.FC<{
   const [status, setStatus] = useState<'idle' | 'busy' | 'done'>('idle');
 
   useEffect(() => {
-    api<ConnectRequest>(`requests/${encodeURIComponent(requestId)}`, null)
+    mcpApi<ConnectRequest>(`requests/${encodeURIComponent(requestId)}`, null)
       .then(setRequest)
       .catch((err) => onError(messageOf(err)));
   }, [requestId, onError]);
@@ -136,7 +127,7 @@ const Consent: React.FC<{
     setStatus('busy');
     onError(null);
     try {
-      const { redirectTo } = await api<{ redirectTo: string }>(
+      const { redirectTo } = await mcpApi<{ redirectTo: string }>(
         `requests/${encodeURIComponent(requestId)}/${decision}`,
         decision === 'approve' ? user : null,
         'POST'
@@ -207,39 +198,51 @@ const Consent: React.FC<{
   );
 };
 
+const CopyField: React.FC<{ label: string; value: string }> = ({ label, value }) => {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="mt-3">
+      <p className="text-xs font-semibold text-stone-600">{label}</p>
+      <div className="mt-1 flex items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 p-1 pl-3">
+        <code className="flex-1 text-xs break-all text-stone-900">{value}</code>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`Copy: ${label}`}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-200"
+        >
+          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+        </button>
+      </div>
+      <span role="status" className="sr-only">
+        {copied ? 'Copied' : ''}
+      </span>
+    </div>
+  );
+};
+
 const Connections: React.FC<{ user: User; onError: (msg: string | null) => void }> = ({
   user,
   onError,
 }) => {
-  const [serverUrl, setServerUrl] = useState('');
-  const [connections, setConnections] = useState<Connection[] | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const data = await api<{ serverUrl: string; connections: Connection[] }>('connections', user);
-      setServerUrl(data.serverUrl);
-      setConnections(data.connections);
-    } catch (err) {
-      onError(messageOf(err));
-    }
-  }, [user, onError]);
+  const { status, error, reload } = useMcpStatus(user);
+  const connections = status?.connections;
+  const connected = Boolean(connections?.length);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    onError(error ? messageOf(error) : null);
+  }, [error, onError]);
 
-  const copy = async () => {
-    await navigator.clipboard.writeText(serverUrl);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
-  };
-
-  const disconnect = async (connection: Connection) => {
+  const disconnect = async (connection: McpConnection) => {
     onError(null);
     try {
-      await api(`connections/${encodeURIComponent(connection.id)}`, user, 'DELETE');
-      await load();
+      await mcpApi(`connections/${encodeURIComponent(connection.id)}`, user, 'DELETE');
+      await reload();
     } catch (err) {
       onError(messageOf(err));
     }
@@ -247,23 +250,44 @@ const Connections: React.FC<{ user: User; onError: (msg: string | null) => void 
 
   return (
     <>
-      <h1 className="text-xl font-bold text-stone-900">Connect an AI assistant</h1>
-      <p className="mt-2 text-sm text-stone-600">
-        Add this address as a custom connector (in Claude: Settings → Connectors → Add custom
-        connector), then sign in with the Google account you use here.
-      </p>
-      {serverUrl && (
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 p-2 pl-3">
-          <code className="flex-1 text-sm break-all text-stone-900">{serverUrl}</code>
-          <button
-            type="button"
-            onClick={copy}
-            aria-label="Copy address"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-200"
+      <h1 className="flex items-center gap-2 text-xl font-bold text-stone-900">
+        {connected && <CheckCircle2 className="h-5 w-5 text-[#1f6f54]" aria-hidden="true" />}
+        {connected ? 'Your assistant is connected' : 'Connect Claude to Family Hub'}
+      </h1>
+      {status && (
+        <>
+          {!connected && (
+            <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-stone-700">
+              <li>Press the button. Claude opens with everything filled in.</li>
+              <li>
+                Press <strong>Add</strong>, then <strong>Connect</strong> if Claude asks.
+              </li>
+              <li>
+                Press <strong>Allow access</strong> back here in Family Hub.
+              </li>
+            </ol>
+          )}
+          <a
+            href={claudeInstallUrl(status.serverUrl)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${connected ? SECONDARY_BUTTON : PRIMARY_BUTTON} mt-5 w-full`}
           >
-            {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-          </button>
-        </div>
+            {connected ? 'Connect Claude again' : 'Connect Claude'}
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+          </a>
+          <details className="group mt-4 text-sm text-stone-700">
+            <summary className="flex min-h-[44px] cursor-pointer items-center gap-1.5 font-semibold">
+              <ChevronRight className="h-4 w-4 transition group-open:rotate-90" aria-hidden="true" />
+              Claude Code or another assistant
+            </summary>
+            <CopyField
+              label="Claude Code: run this, then type /mcp to sign in"
+              value={`claude mcp add --transport http family-hub ${status.serverUrl}`}
+            />
+            <CopyField label="Other assistants: add this MCP address" value={status.serverUrl} />
+          </details>
+        </>
       )}
 
       {connections && (
