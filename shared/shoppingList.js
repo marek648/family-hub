@@ -1,19 +1,26 @@
-import { normalizeAisle } from '../config';
-import type {
-  GroceryBase,
-  Ingredient,
-  Recipe,
-  ShoppingList,
-  ShoppingListAmount,
-  ShoppingListItem,
-} from '../types';
+import { AISLES, normalizeAisle } from './config.js';
 
-const INGREDIENT_ALIASES: Record<string, string> = {
+// Plain JS (typed with JSDoc) so the browser bundle and the Node MCP server run the same logic.
+
+/**
+ * @typedef {import('../src/types').GroceryBase} GroceryBase
+ * @typedef {import('../src/types').Ingredient} Ingredient
+ * @typedef {import('../src/types').Recipe} Recipe
+ * @typedef {import('../src/types').ShoppingList} ShoppingList
+ * @typedef {import('../src/types').ShoppingListAmount} ShoppingListAmount
+ * @typedef {import('../src/types').ShoppingListItem} ShoppingListItem
+ * @typedef {{ ingredient: Ingredient; scale: number; sourceLabel: string }} MergeEntry
+ * @typedef {{ key: string; name: string; aisle: string; sources: string[]; rawAmounts: ShoppingListAmount[] }} PendingMergedItem
+ */
+
+/** @type {Record<string, string>} */
+const INGREDIENT_ALIASES = {
   'frozen corn': 'Frozen sweet corn',
   'fresh ginger (5 cm piece)': 'Fresh ginger',
 };
 
-const UNIT_ALIASES: Record<string, string> = {
+/** @type {Record<string, string>} */
+const UNIT_ALIASES = {
   pc: 'pcs',
   piece: 'pcs',
   pieces: 'pcs',
@@ -42,7 +49,8 @@ const UNIT_ALIASES: Record<string, string> = {
 
 const WHOLE_BUYABLE_UNITS = new Set(['pcs', 'bunch', 'head', 'can', 'pack', 'bottle']);
 
-const UNIT_PRIORITY: Record<string, number> = {
+/** @type {Record<string, number>} */
+const UNIT_PRIORITY = {
   bottle: 1,
   pack: 2,
   can: 3,
@@ -57,11 +65,16 @@ const UNIT_PRIORITY: Record<string, number> = {
   tsp: 12,
 };
 
-function round2(n: number): number {
+/** @param {number} n */
+function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
-export function normalizeIngredientName(raw: string): { key: string; displayName: string } {
+/**
+ * @param {string} raw
+ * @returns {{ key: string; displayName: string }}
+ */
+export function normalizeIngredientName(raw) {
   const cleaned = raw.trim().replace(/\s+/g, ' ');
   const lower = cleaned.toLowerCase();
   const aliased = INGREDIENT_ALIASES[lower];
@@ -71,24 +84,37 @@ export function normalizeIngredientName(raw: string): { key: string; displayName
   return { key: lower, displayName: cleaned };
 }
 
-export function normalizeUnit(raw?: string): string {
+/**
+ * @param {string} [raw]
+ * @returns {string}
+ */
+export function normalizeUnit(raw) {
   const cleaned = (raw || '').trim().toLowerCase();
   if (!cleaned) return '';
   return UNIT_ALIASES[cleaned] || cleaned;
 }
 
-export function formatSingleAmount(amount: number, unit: string): string {
+/**
+ * @param {number} amount
+ * @param {string} unit
+ * @returns {string}
+ */
+export function formatSingleAmount(amount, unit) {
   const rounded = round2(amount);
   const formatted = Number.isInteger(rounded) ? String(rounded) : String(rounded);
   return unit ? `${formatted} ${unit}` : formatted;
 }
 
-export function formatShoppingItemAmount(item: Pick<ShoppingListItem, 'name' | 'amount' | 'unit' | 'extraAmounts'>): string {
+/**
+ * @param {Pick<ShoppingListItem, 'name' | 'amount' | 'unit' | 'extraAmounts'>} item
+ * @returns {string}
+ */
+export function formatShoppingItemAmount(item) {
   const nameLower = item.name.toLowerCase();
   const primaryUnit = normalizeUnit(item.unit);
 
   // Show helpful bulb count for garlic cloves on shopping lists
-  let primaryText: string;
+  let primaryText;
   if (nameLower.includes('garlic clove') && primaryUnit === 'pcs') {
     const cloves = Math.ceil(item.amount);
     if (cloves >= 6) {
@@ -107,8 +133,10 @@ export function formatShoppingItemAmount(item: Pick<ShoppingListItem, 'name' | '
   // When buying a full bottle (e.g. olive oil, burger sauce), spoon amounts from recipes
   // are already covered by the bottle — display as "(incl. X tbsp)" instead of "+ X tbsp".
   const isBottle = primaryUnit === 'bottle';
-  const includedParts: string[] = [];
-  const addedParts: string[] = [];
+  /** @type {string[]} */
+  const includedParts = [];
+  /** @type {string[]} */
+  const addedParts = [];
 
   for (const extra of extras) {
     const u = normalizeUnit(extra.unit);
@@ -130,15 +158,11 @@ export function formatShoppingItemAmount(item: Pick<ShoppingListItem, 'name' | '
   return result;
 }
 
-interface PendingMergedItem {
-  key: string;
-  name: string;
-  aisle: string;
-  sources: string[];
-  rawAmounts: ShoppingListAmount[];
-}
-
-function consolidateAmounts(rawAmounts: ShoppingListAmount[]): ShoppingListAmount[] {
+/**
+ * @param {ShoppingListAmount[]} rawAmounts
+ * @returns {ShoppingListAmount[]}
+ */
+function consolidateAmounts(rawAmounts) {
   let grams = 0;
   let hasGrams = false;
   let ml = 0;
@@ -147,7 +171,8 @@ function consolidateAmounts(rawAmounts: ShoppingListAmount[]): ShoppingListAmoun
   let hasTsp = false;
   let hasTbsp = false;
 
-  const otherByUnit = new Map<string, number>();
+  /** @type {Map<string, number>} */
+  const otherByUnit = new Map();
 
   for (const entry of rawAmounts) {
     const amt = Number(entry.amount) || 0;
@@ -177,7 +202,8 @@ function consolidateAmounts(rawAmounts: ShoppingListAmount[]): ShoppingListAmoun
     }
   }
 
-  const results: ShoppingListAmount[] = [];
+  /** @type {ShoppingListAmount[]} */
+  const results = [];
 
   for (const [u, total] of otherByUnit.entries()) {
     const finalAmt = WHOLE_BUYABLE_UNITS.has(u) ? Math.ceil(round2(total)) : round2(total);
@@ -209,11 +235,14 @@ function consolidateAmounts(rawAmounts: ShoppingListAmount[]): ShoppingListAmoun
   return results.length > 0 ? results : [{ amount: 1, unit: 'pcs' }];
 }
 
-export function buildMergedShoppingItems(
-  entries: { ingredient: Ingredient; scale: number; sourceLabel: string }[],
-  previousCheckedByKey?: Map<string, boolean>
-): ShoppingListItem[] {
-  const merged = new Map<string, PendingMergedItem>();
+/**
+ * @param {MergeEntry[]} entries
+ * @param {Map<string, boolean>} [previousCheckedByKey]
+ * @returns {ShoppingListItem[]}
+ */
+export function buildMergedShoppingItems(entries, previousCheckedByKey) {
+  /** @type {Map<string, PendingMergedItem>} */
+  const merged = new Map();
 
   for (const { ingredient, scale, sourceLabel } of entries) {
     const { key, displayName } = normalizeIngredientName(ingredient.name);
@@ -243,7 +272,8 @@ export function buildMergedShoppingItems(
   return Array.from(merged.values()).map((entry) => {
     const consolidated = consolidateAmounts(entry.rawAmounts);
     const [primary, ...rest] = consolidated;
-    const item: ShoppingListItem = {
+    /** @type {ShoppingListItem} */
+    const item = {
       key: entry.key,
       name: entry.name,
       amount: primary.amount,
@@ -259,7 +289,60 @@ export function buildMergedShoppingItems(
   });
 }
 
-function stripLeadingEmoji(label: string): string {
+/**
+ * Sources and items for a new list: recipes scaled to the wanted servings, plus whole bases.
+ * @param {{ recipe: Recipe; servings: number }[]} selectedRecipes
+ * @param {GroceryBase[]} bases
+ * @returns {{ sources: string[]; items: ShoppingListItem[] }}
+ */
+export function buildShoppingListContent(selectedRecipes, bases) {
+  /** @type {MergeEntry[]} */
+  const entries = [];
+  /** @type {string[]} */
+  const sources = [];
+
+  for (const { recipe, servings } of selectedRecipes) {
+    const scale = servings / Math.max(1, recipe.servings || 1);
+    sources.push(`${recipe.emoji || '🍲'} ${recipe.title} (${servings}p)`);
+    for (const ing of recipe.ingredients) {
+      entries.push({ ingredient: ing, scale, sourceLabel: recipe.title });
+    }
+  }
+
+  for (const base of bases) {
+    sources.push(`${base.emoji || '🧺'} ${base.name}`);
+    for (const ing of base.items) {
+      entries.push({ ingredient: ing, scale: 1, sourceLabel: base.name });
+    }
+  }
+
+  return { sources, items: buildMergedShoppingItems(entries) };
+}
+
+/**
+ * Items grouped by aisle in supermarket walking order; unknown aisles go last under "Other".
+ * @param {ShoppingListItem[]} allItems
+ * @returns {{ aisle: string; items: ShoppingListItem[] }[]}
+ */
+export function groupItemsByAisle(allItems) {
+  /** @type {{ aisle: string; items: ShoppingListItem[] }[]} */
+  const groups = [];
+  for (const aisle of AISLES) {
+    const items = allItems.filter((i) => normalizeAisle(i.aisle) === aisle);
+    if (items.length > 0) groups.push({ aisle, items });
+  }
+  /** @type {Set<string>} */
+  const known = new Set(AISLES);
+  const other = allItems.filter((i) => !known.has(normalizeAisle(i.aisle)));
+  if (other.length > 0) groups.push({ aisle: 'Other', items: other });
+  return groups;
+}
+
+/**
+ * @param {string} label
+ * @returns {string}
+ */
+function stripLeadingEmoji(label) {
   // Remove leading non-alphanumeric emoji/symbol prefix followed by whitespace
   const idx = label.indexOf(' ');
   if (idx > 0 && idx <= 6) {
@@ -271,18 +354,22 @@ function stripLeadingEmoji(label: string): string {
   return label.trim();
 }
 
-export function rebuildListFromCurrentData(
-  list: ShoppingList,
-  recipes: Recipe[],
-  bases: GroceryBase[]
-): { items: ShoppingListItem[]; matchedSources: number } {
-  const checkedMap = new Map<string, boolean>();
+/**
+ * @param {ShoppingList} list
+ * @param {Recipe[]} recipes
+ * @param {GroceryBase[]} bases
+ * @returns {{ items: ShoppingListItem[]; matchedSources: number }}
+ */
+export function rebuildListFromCurrentData(list, recipes, bases) {
+  /** @type {Map<string, boolean>} */
+  const checkedMap = new Map();
   for (const item of list.items) {
     const { key } = normalizeIngredientName(item.name);
     if (item.checked) checkedMap.set(key, true);
   }
 
-  const entries: { ingredient: Ingredient; scale: number; sourceLabel: string }[] = [];
+  /** @type {MergeEntry[]} */
+  const entries = [];
   let matchedSources = 0;
 
   for (const src of list.sources) {

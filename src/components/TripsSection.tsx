@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Snowflake,
   Sun,
@@ -24,6 +24,7 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface TripsSectionProps {
   season: 'winter' | 'summer';
+  initialTripId?: string | null;
   sectionFolder: DriveFile | null;
   driveConnected: boolean;
   onReconnectDrive: () => void;
@@ -68,6 +69,7 @@ function getDestinationMeta(place: string): { image: string; subtitle: string } 
 
 export const TripsSection: React.FC<TripsSectionProps> = ({
   season,
+  initialTripId,
   sectionFolder,
   driveConnected,
   onReconnectDrive,
@@ -140,6 +142,15 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
     setActiveTrip(trip);
     loadTripFiles(trip);
   };
+
+  // Open the trip from a ?trip=<id> link once the folders are loaded
+  const pendingTripId = useRef(initialTripId);
+  useEffect(() => {
+    const linked = trips.find((t) => t.id === pendingTripId.current);
+    if (!linked) return;
+    pendingTripId.current = null;
+    openTrip(linked);
+  }, [trips]);
 
   const handleRequestCreateTrip = (e: React.FormEvent) => {
     e.preventDefault();
