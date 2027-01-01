@@ -16,3 +16,5 @@ coverage/
 /eslint.config.js
 /firestore.rules
 /README.md
+/tests/
+/firebase.emulators.json

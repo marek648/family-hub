@@ -4,6 +4,7 @@ import {
   Snowflake,
   Sun,
   Wallet,
+  Bot,
   LogOut,
   CheckCircle2,
   CloudOff,
@@ -35,6 +36,11 @@ import type {
   Settlement,
   ShoppingList,
 } from './types';
+import {
+  groceryBaseFromDrive,
+  recipeFromDrive,
+  settlementFromDrive,
+} from '../shared/driveImport.js';
 import { clearAccessToken } from './services/googleAuth';
 import {
   clearDriveImageCache,
@@ -95,6 +101,8 @@ export const App: React.FC = () => {
   const params = new URLSearchParams(window.location.search);
   const initialTabParam = params.get('tab') as MainTab | null;
   const initialListId = params.get('list');
+  const initialRecipeId = params.get('recipe');
+  const initialTripId = params.get('trip');
   const [activeTab, setActiveTab] = useState<MainTab>(
     initialTabParam && ['recipes', 'winter', 'summer', 'settlements'].includes(initialTabParam)
       ? initialTabParam
@@ -187,26 +195,12 @@ export const App: React.FC = () => {
               const existingRecipe = existingRecipeSnap.exists()
                 ? (existingRecipeSnap.data() as Partial<Recipe>)
                 : null;
-              const recipeDoc: Recipe = {
-                id: r.id,
-                title: r.title,
-                emoji: r.emoji || '🍲',
-                image: r.image || '',
-                ...(matchedImageId ? { driveImageId: matchedImageId } : {}),
-                category: r.category || 'Dinner',
-                prepTime: r.prepTime || '25 min',
-                servings: Number(r.servings) || 2,
-                healthRating: Number(r.healthRating) || 3,
-                healthNote: r.healthNote || '',
-                description: r.description || '',
-                ingredients: Array.isArray(r.ingredients) ? r.ingredients : [],
-                steps: Array.isArray(r.steps) ? r.steps : [],
-                createdBy: existingRecipe?.createdBy || currentMember.uid,
-                createdByName:
-                  existingRecipe?.createdByName || currentMember.displayName || currentMember.email,
-                createdAt: existingRecipe?.createdAt || now,
-                updatedAt: now,
-              };
+              const recipeDoc = recipeFromDrive(r, {
+                existing: existingRecipe,
+                driveImageId: matchedImageId,
+                member: currentMember,
+                now,
+              });
               await setDoc(doc(db, 'recipes', recipeDoc.id), recipeDoc, { merge: true });
               importedRecipes++;
             }
@@ -222,16 +216,11 @@ export const App: React.FC = () => {
               const existingBase = existingBaseSnap.exists()
                 ? (existingBaseSnap.data() as Partial<GroceryBase>)
                 : null;
-              const baseDoc: GroceryBase = {
-                id: b.id,
-                name: b.name,
-                emoji: b.emoji || '🛒',
-                description: b.description || '',
-                enabledByDefault: Boolean(b.enabledByDefault),
-                items: Array.isArray(b.items) ? b.items : [],
-                createdBy: existingBase?.createdBy || currentMember.uid,
-                updatedAt: now,
-              };
+              const baseDoc = groceryBaseFromDrive(b, {
+                existing: existingBase,
+                member: currentMember,
+                now,
+              });
               await setDoc(doc(db, 'groceryBases', baseDoc.id), baseDoc, { merge: true });
               importedBases++;
             }
@@ -276,29 +265,11 @@ export const App: React.FC = () => {
             if (!raw.id || !raw.tripName) continue;
             const existingSnap = await getDoc(doc(db, 'settlements', raw.id));
             const existingData = existingSnap.exists() ? (existingSnap.data() as Settlement) : null;
-            const existingPaidMap = new Map<string, boolean>();
-            if (existingData) {
-              for (const t of existingData.transfers || []) {
-                existingPaidMap.set(t.id, Boolean(t.paid));
-              }
-            }
-            const transfers = (raw.transfers || []).map((t) => ({
-              ...t,
-              paid: existingPaidMap.has(t.id) ? Boolean(existingPaidMap.get(t.id)) : Boolean(t.paid),
-            }));
-            const settlementDoc: Settlement = {
-              id: raw.id,
-              tripName: raw.tripName,
-              date: raw.date || '',
-              currency: raw.currency || 'EUR',
-              totalCost: Number(raw.totalCost) || 0,
-              notes: raw.notes || '',
-              participants: raw.participants || [],
-              transfers,
-              expenses: raw.expenses || [],
-              createdBy: existingData?.createdBy || currentMember.uid,
-              updatedAt: now,
-            };
+            const settlementDoc = settlementFromDrive(raw, {
+              existing: existingData,
+              member: currentMember,
+              now,
+            });
             await setDoc(doc(db, 'settlements', settlementDoc.id), settlementDoc, { merge: true });
             importedCount++;
           }
@@ -652,6 +623,15 @@ export const App: React.FC = () => {
               />
             )}
 
+            <a
+              href="/connect"
+              title="Connect an AI assistant"
+              aria-label="Connect an AI assistant"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+            >
+              <Bot className="h-4 w-4" />
+            </a>
+
             <button
               type="button"
               onClick={handleSignOut}
@@ -677,6 +657,8 @@ export const App: React.FC = () => {
             recipesImagesFolderId={recipesImagesFolderId}
             syncingDrive={syncingRecipes}
             initialListId={initialListId}
+            initialRecipeId={initialRecipeId}
+            initialRecipeEdit={params.get('edit') === '1'}
             onSyncFromDrive={() => syncRecipesFromDrive(member)}
             onReconnectDrive={handleReconnectDrive}
             onNotify={notify}
@@ -686,6 +668,7 @@ export const App: React.FC = () => {
         {activeTab === 'winter' && (
           <TripsSection
             season="winter"
+            initialTripId={initialTabParam === 'winter' ? initialTripId : null}
             sectionFolder={sectionFolders.winterTrips}
             driveConnected={driveConnected}
             onReconnectDrive={handleReconnectDrive}
@@ -696,6 +679,7 @@ export const App: React.FC = () => {
         {activeTab === 'summer' && (
           <TripsSection
             season="summer"
+            initialTripId={initialTabParam === 'summer' ? initialTripId : null}
             sectionFolder={sectionFolders.summerTrips}
             driveConnected={driveConnected}
             onReconnectDrive={handleReconnectDrive}

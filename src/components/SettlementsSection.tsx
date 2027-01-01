@@ -12,13 +12,8 @@ import {
 } from 'lucide-react';
 import { doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type {
-  FamilyMember,
-  Settlement,
-  SettlementExpense,
-  SettlementParticipant,
-  SettlementTransfer,
-} from '../types';
+import type { FamilyMember, Settlement } from '../types';
+import { buildSettlement } from '../../shared/settlements.js';
 import { ConfirmModal } from './ConfirmModal';
 
 interface SettlementsSectionProps {
@@ -37,42 +32,6 @@ function formatMoney(amount: number, currency = 'EUR'): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })} ${symbol}`;
-}
-
-function computeMinimalTransfers(participants: SettlementParticipant[]): SettlementTransfer[] {
-  const debtors = participants
-    .filter((p) => p.balance < -0.004)
-    .map((p) => ({ name: p.name, remaining: -p.balance }))
-    .sort((a, b) => b.remaining - a.remaining);
-
-  const creditors = participants
-    .filter((p) => p.balance > 0.004)
-    .map((p) => ({ name: p.name, remaining: p.balance }))
-    .sort((a, b) => b.remaining - a.remaining);
-
-  const transfers: SettlementTransfer[] = [];
-  let i = 0;
-  let j = 0;
-  let idx = 1;
-
-  while (i < debtors.length && j < creditors.length) {
-    const pay = Math.min(debtors[i].remaining, creditors[j].remaining);
-    if (pay > 0.004) {
-      transfers.push({
-        id: `t${idx++}`,
-        from: debtors[i].name,
-        to: creditors[j].name,
-        amount: Math.round(pay * 100) / 100,
-        exactAmount: Math.round(pay * 1000) / 1000,
-        paid: false,
-      });
-    }
-    debtors[i].remaining -= pay;
-    creditors[j].remaining -= pay;
-    if (debtors[i].remaining <= 0.004) i++;
-    if (creditors[j].remaining <= 0.004) j++;
-  }
-  return transfers;
 }
 
 export const SettlementsSection: React.FC<SettlementsSectionProps> = ({
@@ -130,70 +89,20 @@ export const SettlementsSection: React.FC<SettlementsSectionProps> = ({
     if (!tripName.trim()) return;
 
     const cleanPeople = people.filter((p) => p.name.trim());
-    const totalShares = cleanPeople.reduce((acc, p) => acc + Math.max(1, p.shares), 0);
-    if (cleanPeople.length < 2 || totalShares === 0) {
+    if (cleanPeople.length < 2) {
       onNotify('Add at least two participants.');
       return;
     }
 
-    const cleanExpenses = draftExpenses
-      .filter((ex) => ex.item.trim() && Number(ex.total) > 0)
-      .map((ex) => ({
-        item: ex.item.trim(),
-        total: Number(ex.total),
-        paidBy: ex.paidBy.trim() || cleanPeople[0].name,
-      }));
-
-    const totalCost = Math.round(cleanExpenses.reduce((s, e) => s + e.total, 0) * 100) / 100;
-
-    const participants: SettlementParticipant[] = cleanPeople.map((p, idx) => {
-      const paid = cleanExpenses
-        .filter((ex) => ex.paidBy.toLowerCase() === p.name.trim().toLowerCase())
-        .reduce((s, ex) => s + ex.total, 0);
-      const owes = (totalCost * Math.max(1, p.shares)) / totalShares;
-      const balance = Math.round((paid - owes) * 1000) / 1000;
-      return {
-        id: `p-${idx + 1}`,
-        name: p.name.trim(),
-        shares: Math.max(1, p.shares),
-        paid: Math.round(paid * 100) / 100,
-        owes: Math.round(owes * 1000) / 1000,
-        balance,
-      };
-    });
-
-    const expenses: SettlementExpense[] = cleanExpenses.map((ex) => {
-      const shareMap: Record<string, number> = {};
-      for (const p of participants) {
-        shareMap[p.name] = Math.round(((ex.total * p.shares) / totalShares) * 1000) / 1000;
-      }
-      return {
-        item: ex.item,
-        total: ex.total,
-        paidBy: ex.paidBy,
-        shares: shareMap,
-      };
-    });
-
-    const transfers = computeMinimalTransfers(participants);
-    const id = `${tripName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')}-${Date.now().toString(36).slice(-4)}`;
-
-    const docData: Settlement = {
-      id,
-      tripName: tripName.trim(),
-      date: tripDate.trim() || new Date().toLocaleDateString('en-GB', { month: '2-digit', year: 'numeric' }),
-      currency: 'EUR',
-      totalCost,
-      notes: notes.trim(),
-      participants,
-      transfers,
-      expenses,
+    const docData: Settlement = buildSettlement({
+      tripName,
+      date: tripDate,
+      notes,
+      people: cleanPeople,
+      expenses: draftExpenses.map((ex) => ({ ...ex, total: Number(ex.total) })),
       createdBy: member.uid,
-      updatedAt: new Date().toISOString(),
-    };
+    });
+    const id = docData.id;
 
     try {
       await setDoc(doc(db, 'settlements', id), docData);

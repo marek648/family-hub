@@ -8,6 +8,9 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': 'http://127.0.0.1:8080',
+      '/mcp': 'http://127.0.0.1:8080',
+      '/oauth': 'http://127.0.0.1:8080',
+      '/.well-known': 'http://127.0.0.1:8080',
     },
   },
 });

@@ -5,7 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { GoogleAuth } from 'google-auth-library';
+import {
+  FOLDER_MIME,
+  ROOT_DRIVE_FOLDER_ID,
+  fetchRootFolderPermissions,
+  getServiceAccountDriveToken,
+  isSafeDriveId,
+} from './server/drive.js';
+import { createMcpRouter } from './server/mcp/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,11 +20,7 @@ const __dirname = path.dirname(__filename);
 const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8'));
 
-const ROOT_DRIVE_FOLDER_ID =
-  process.env.FAMILY_HUB_DRIVE_FOLDER_ID || '1igs39UmlkhzMqOwuEFj3U53HPiaD9TpK';
 const LEGACY_DRIVE_COOKIE = 'fh_drive_tok';
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
-const PERMISSION_CACHE_TTL_MS = 60_000; // 1 minute cache for normal browsing; login always bypasses
 
 const adminApp = getApps().length
   ? getApps()[0]
@@ -26,119 +29,9 @@ const adminApp = getApps().length
 const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
-// Cloud Run service account credentials — accesses the shared family-hub Drive folder
-// without ever requesting restricted Drive scopes from end users.
-const driveGoogleAuth = new GoogleAuth({
-  scopes: ['https://www.googleapis.com/auth/drive'],
-});
-
-async function getServiceAccountDriveToken() {
-  const client = await driveGoogleAuth.getClient();
-  const tokenResponse = await client.getAccessToken();
-  const token = typeof tokenResponse === 'string' ? tokenResponse : tokenResponse?.token;
-  if (!token) {
-    throw new Error('Unable to acquire Google Drive service account token.');
-  }
-  return token;
-}
-
-let permissionCache = null;
-
-async function fetchRootFolderPermissions(forceRefresh = false) {
-  if (
-    !forceRefresh &&
-    permissionCache &&
-    Date.now() - permissionCache.fetchedAt < PERMISSION_CACHE_TTL_MS
-  ) {
-    return permissionCache;
-  }
-
-  const saToken = await getServiceAccountDriveToken();
-
-  // 1. Verify root folder exists and is not trashed
-  const folderUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
-    ROOT_DRIVE_FOLDER_ID
-  )}?fields=id,name,trashed,owners(emailAddress,displayName)&supportsAllDrives=true`;
-  const folderRes = await fetch(folderUrl, {
-    headers: { Authorization: `Bearer ${saToken}` },
-  });
-
-  if (!folderRes.ok) {
-    const detail = await folderRes.text();
-    throw new Error(
-      `Service account cannot access family-hub Drive folder (${folderRes.status}): ${detail.slice(0, 200)}`
-    );
-  }
-
-  const folderData = await folderRes.json();
-  const members = new Map();
-
-  for (const owner of folderData.owners || []) {
-    const email = (owner?.emailAddress || '').trim().toLowerCase();
-    if (email && !email.endsWith('.gserviceaccount.com')) {
-      members.set(email, 'editor');
-    }
-  }
-
-  // 2. Fetch all sharing permissions on the root folder (paginated)
-  let pageToken = '';
-  do {
-    const params = new URLSearchParams({
-      fields: 'permissions(emailAddress,role,type,deleted),nextPageToken',
-      pageSize: '100',
-      supportsAllDrives: 'true',
-    });
-    if (pageToken) params.set('pageToken', pageToken);
-
-    const permRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
-        ROOT_DRIVE_FOLDER_ID
-      )}/permissions?${params.toString()}`,
-      {
-        headers: { Authorization: `Bearer ${saToken}` },
-      }
-    );
-
-    if (!permRes.ok) {
-      const detail = await permRes.text();
-      throw new Error(
-        `Unable to read family-hub Drive sharing permissions (${permRes.status}): ${detail.slice(0, 200)}`
-      );
-    }
-
-    const permData = await permRes.json();
-    for (const p of permData.permissions || []) {
-      if (p?.deleted) continue;
-      const email = (p?.emailAddress || '').trim().toLowerCase();
-      if (!email || email.endsWith('.gserviceaccount.com')) continue;
-
-      const isEditor =
-        p.role === 'owner' ||
-        p.role === 'organizer' ||
-        p.role === 'fileOrganizer' ||
-        p.role === 'writer';
-
-      if (isEditor) {
-        members.set(email, 'editor');
-      } else if (!members.has(email)) {
-        members.set(email, 'viewer');
-      }
-    }
-
-    pageToken = permData.nextPageToken || '';
-  } while (pageToken);
-
-  permissionCache = {
-    folderName: folderData?.name || 'family-hub',
-    trashed: Boolean(folderData?.trashed),
-    members,
-    fetchedAt: Date.now(),
-  };
-
-  return permissionCache;
-}
-
 const app = express();
+// Cloud Run puts exactly one proxy in front of the app; needed for per-client rate limits.
+if (process.env.K_SERVICE) app.set('trust proxy', 1);
 
 function isSecureRequest(req) {
   return (
@@ -213,10 +106,6 @@ async function authorizeFamilyMember(req, { forceRefresh = false, requireEditor 
     driveRole,
     folderName: perms.folderName,
   };
-}
-
-function isSafeDriveId(id) {
-  return typeof id === 'string' && /^[a-zA-Z0-9_-]{5,128}$/.test(id);
 }
 
 // Raw upload route before express.json() so binary images pass untouched
@@ -299,6 +188,10 @@ app.post(
     }
   }
 );
+
+// MCP endpoint, its OAuth server and the consent API. Mounted before express.json() because
+// the MCP handler reads its own body.
+app.use(createMcpRouter({ db: adminDb, authorizeFamilyMember }));
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -396,22 +289,32 @@ app.get('/api/drive/list', async (req, res) => {
       conditions.push(`name = '${safeName}'`);
     }
 
-    const q = encodeURIComponent(conditions.join(' and '));
-    const fields = encodeURIComponent(
-      'files(id,name,mimeType,modifiedTime,size,webViewLink,thumbnailLink,iconLink)'
-    );
-    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=folder,name&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`;
-
     const saToken = await getServiceAccountDriveToken();
-    const driveRes = await fetch(url, {
-      headers: { Authorization: `Bearer ${saToken}` },
-    });
-    if (!driveRes.ok) {
-      const text = await driveRes.text();
-      return res.status(driveRes.status).json({ error: text.slice(0, 200) });
-    }
-    const data = await driveRes.json();
-    return res.json(data);
+    const files = [];
+    let pageToken = '';
+    do {
+      const params = new URLSearchParams({
+        q: conditions.join(' and '),
+        fields:
+          'files(id,name,mimeType,modifiedTime,size,webViewLink,thumbnailLink,iconLink),nextPageToken',
+        orderBy: 'folder,name',
+        pageSize: '1000',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+      const driveRes = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+        headers: { Authorization: `Bearer ${saToken}` },
+      });
+      if (!driveRes.ok) {
+        const text = await driveRes.text();
+        return res.status(driveRes.status).json({ error: text.slice(0, 200) });
+      }
+      const data = await driveRes.json();
+      files.push(...(data.files || []));
+      pageToken = data.nextPageToken || '';
+    } while (pageToken);
+    return res.json({ files });
   } catch (err) {
     console.error('drive list error:', err);
     return res.status(500).json({ error: err instanceof Error ? err.message : 'Drive list failed.' });

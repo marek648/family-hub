@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -36,11 +36,13 @@ import { ConfirmModal } from './ConfirmModal';
 import { DriveImage } from './DriveImage';
 import { uploadFileToDrive } from '../services/driveService';
 import {
-  buildMergedShoppingItems,
+  buildShoppingListContent,
   formatShoppingItemAmount,
   formatSingleAmount,
+  groupItemsByAisle,
   rebuildListFromCurrentData,
-} from '../utils/shoppingList';
+} from '../../shared/shoppingList.js';
+import { HEALTH_NOTES, slugify } from '../../shared/recipes.js';
 
 interface RecipesSectionProps {
   member: FamilyMember;
@@ -51,6 +53,8 @@ interface RecipesSectionProps {
   recipesImagesFolderId: string | null;
   syncingDrive: boolean;
   initialListId?: string | null;
+  initialRecipeId?: string | null;
+  initialRecipeEdit?: boolean;
   onSyncFromDrive: () => Promise<void>;
   onReconnectDrive: () => void;
   onNotify: (msg: string) => void;
@@ -67,18 +71,6 @@ function parsePrepMinutes(prepTime: string): number {
   return m ? Number(m[0]) : 999;
 }
 
-function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 60) || `item-${Date.now()}`
-  );
-}
-
 function getHealthMeta(rating: number, healthNote?: string): {
   emoji: string;
   shortLabel: string;
@@ -89,40 +81,35 @@ function getHealthMeta(rating: number, healthNote?: string): {
   const r = Math.min(5, Math.max(1, Math.round(rating || 3)));
   const defaults: Record<
     number,
-    { emoji: string; label: string; note: string; badgeClass: string; softClass: string }
+    { emoji: string; label: string; badgeClass: string; softClass: string }
   > = {
     1: {
       emoji: '💀',
       label: 'Total suicide',
-      note: 'Total suicide — call an ambulance (but after seconds).',
       badgeClass: 'bg-red-700/95',
       softClass: 'bg-red-50 text-red-900',
     },
     2: {
       emoji: '💣',
       label: 'Cholesterol bomb',
-      note: 'Cholesterol bomb — deliciously reckless comfort food.',
       badgeClass: 'bg-rose-600/95',
       softClass: 'bg-rose-50 text-rose-900',
     },
     3: {
       emoji: '😈',
       label: 'Worth the calories',
-      note: 'Worth the calories — balanced enough to look the other way.',
       badgeClass: 'bg-amber-600/95',
       softClass: 'bg-amber-50 text-amber-950',
     },
     4: {
       emoji: '💪',
       label: 'Clean-ish gains',
-      note: 'Clean-ish gains — mostly saintly with a tasty twist.',
       badgeClass: 'bg-emerald-600/95',
       softClass: 'bg-emerald-50 text-emerald-900',
     },
     5: {
       emoji: '🌿',
       label: 'Pure saint',
-      note: 'Pure saint — your doctor would frame this recipe.',
       badgeClass: 'bg-emerald-700/95',
       softClass: 'bg-emerald-50 text-emerald-900',
     },
@@ -138,7 +125,7 @@ function getHealthMeta(rating: number, healthNote?: string): {
   return {
     emoji,
     shortLabel,
-    defaultNote: base.note,
+    defaultNote: HEALTH_NOTES[r],
     badgeClass: base.badgeClass,
     softClass: base.softClass,
   };
@@ -153,6 +140,8 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   recipesImagesFolderId,
   syncingDrive,
   initialListId,
+  initialRecipeId,
+  initialRecipeEdit,
   onSyncFromDrive,
   onReconnectDrive,
   onNotify,
@@ -291,29 +280,11 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const handleCreateShoppingList = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newListTitle.trim() || 'Family Shopping List';
-    const entries: { ingredient: Ingredient; scale: number; sourceLabel: string }[] = [];
-    const sources: string[] = [];
-
-    for (const rid of selectedRecipeIds) {
-      const recipe = recipes.find((r) => r.id === rid);
-      if (!recipe) continue;
-      const desired = getServingsFor(recipe);
-      const scale = desired / Math.max(1, recipe.servings || 1);
-      const label = `${recipe.emoji || '🍲'} ${recipe.title} (${desired}p)`;
-      sources.push(label);
-      for (const ing of recipe.ingredients) {
-        entries.push({ ingredient: ing, scale, sourceLabel: recipe.title });
-      }
-    }
-
-    for (const base of enabledBases) {
-      sources.push(`${base.emoji || '🧺'} ${base.name}`);
-      for (const ing of base.items) {
-        entries.push({ ingredient: ing, scale: 1, sourceLabel: base.name });
-      }
-    }
-
-    const items = buildMergedShoppingItems(entries);
+    const selected = selectedRecipeIds
+      .map((rid) => recipes.find((r) => r.id === rid))
+      .filter((r): r is Recipe => Boolean(r))
+      .map((recipe) => ({ recipe, servings: getServingsFor(recipe) }));
+    const { sources, items } = buildShoppingListContent(selected, enabledBases);
     const id = `list-${Date.now()}`;
     const now = new Date().toISOString();
     const newList: ShoppingList = {
@@ -518,6 +489,16 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     setFormPhotoFile(null);
     setShowAddRecipe(true);
   };
+
+  // Open the recipe from a ?recipe=<id>[&edit=1] link once recipes are loaded
+  const pendingRecipeId = useRef(initialRecipeId);
+  useEffect(() => {
+    const linked = recipes.find((r) => r.id === pendingRecipeId.current);
+    if (!linked) return;
+    pendingRecipeId.current = null;
+    if (initialRecipeEdit) openEditRecipeModal(linked);
+    else setViewingRecipe(linked);
+  }, [recipes, initialRecipeEdit]);
 
   const closeRecipeForm = () => {
     setShowAddRecipe(false);
@@ -867,18 +848,10 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   };
 
   // Group current shopping list items by aisle in supermarket walking order
-  const groupedListItems = useMemo(() => {
-    if (!currentList) return [];
-    const groups: { aisle: string; items: ShoppingListItem[] }[] = [];
-    for (const aisle of AISLES) {
-      const items = currentList.items.filter((i) => normalizeAisle(i.aisle) === aisle);
-      if (items.length > 0) groups.push({ aisle, items });
-    }
-    const known = new Set<string>(AISLES);
-    const other = currentList.items.filter((i) => !known.has(normalizeAisle(i.aisle)));
-    if (other.length > 0) groups.push({ aisle: 'Other', items: other });
-    return groups;
-  }, [currentList]);
+  const groupedListItems = useMemo(
+    () => (currentList ? groupItemsByAisle(currentList.items) : []),
+    [currentList]
+  );
 
   const boughtCount = currentList ? currentList.items.filter((i) => i.checked).length : 0;
   const totalListCount = currentList ? currentList.items.length : 0;
