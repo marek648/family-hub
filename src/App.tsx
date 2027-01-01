@@ -583,11 +583,11 @@ export const App: React.FC = () => {
       {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-xl shadow-inner">
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-xl shadow-inner">
               🏡
             </div>
-            <div>
+            <div className="whitespace-nowrap">
               <h1 className="text-base font-bold tracking-tight text-stone-900 sm:text-lg">
                 Family Hub
               </h1>
@@ -610,24 +610,25 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex min-h-[42px] items-center gap-2 rounded-xl px-3.5 text-sm font-semibold transition ${
+                className={`flex min-h-[42px] items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold whitespace-nowrap transition lg:gap-2 lg:px-3.5 ${
                   activeTab === item.id
                     ? 'bg-stone-900 text-white shadow-xs'
                     : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
                 }`}
               >
                 {item.icon}
-                <span>{item.label}</span>
+                <span className="hidden lg:inline">{item.label}</span>
+                <span className="lg:hidden">{item.shortLabel}</span>
               </button>
             ))}
           </nav>
 
           {/* Account & Drive Status */}
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {driveConnected ? (
               <span
                 title="Synced with family-hub Google Drive folder"
-                className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 sm:inline-flex"
+                className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-emerald-800 sm:inline-flex"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Drive Synced

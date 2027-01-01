@@ -48,11 +48,17 @@ export interface GroceryBase {
   updatedAt: string;
 }
 
+export interface ShoppingListAmount {
+  amount: number;
+  unit: string;
+}
+
 export interface ShoppingListItem {
   key: string;
   name: string;
   amount: number;
   unit: string;
+  extraAmounts?: ShoppingListAmount[];
   aisle: string;
   checked: boolean;
   sources: string[];

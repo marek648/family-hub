@@ -23,6 +23,7 @@ export const AISLES = [
   'Hygiene & Household',
   'Beverages',
   'Pharmacy',
+  'Chocolate & Biscuits',
 ] as const;
 
 export type Aisle = (typeof AISLES)[number];
@@ -36,12 +37,13 @@ export const AISLE_ICONS: Record<string, string> = {
   'Pasta, Rice & Dry Goods': '🍝',
   'Sauces, Condiments & Canned': '🥫',
   Bakery: '🥖',
+  Frozen: '❄️',
   'Meat, Fish & Cheese': '🥩',
   'Dairy & Eggs': '🥛',
   'Hygiene & Household': '🧴',
   Beverages: '🥤',
-  Frozen: '❄️',
   Pharmacy: '💊',
+  'Chocolate & Biscuits': '🍫',
 };
 
 const LEGACY_AISLE_MAP: Record<string, Aisle> = {
@@ -50,6 +52,8 @@ const LEGACY_AISLE_MAP: Record<string, Aisle> = {
   'meat & fish': 'Meat, Fish & Cheese',
   drinks: 'Beverages',
   household: 'Hygiene & Household',
+  sweets: 'Chocolate & Biscuits',
+  snacks: 'Chocolate & Biscuits',
 };
 
 export function normalizeAisle(aisle?: string): string {

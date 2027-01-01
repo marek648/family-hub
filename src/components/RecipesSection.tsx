@@ -35,6 +35,12 @@ import type {
 import { ConfirmModal } from './ConfirmModal';
 import { DriveImage } from './DriveImage';
 import { uploadFileToDrive } from '../services/driveService';
+import {
+  buildMergedShoppingItems,
+  formatShoppingItemAmount,
+  formatSingleAmount,
+  rebuildListFromCurrentData,
+} from '../utils/shoppingList';
 
 interface RecipesSectionProps {
   member: FamilyMember;
@@ -53,9 +59,7 @@ interface RecipesSectionProps {
 type SubTab = 'recipes' | 'bases' | 'lists';
 
 function formatAmount(amount: number, unit: string): string {
-  const rounded = Math.round(amount * 100) / 100;
-  const formatted = Number.isInteger(rounded) ? String(rounded) : String(rounded);
-  return unit ? `${formatted} ${unit}` : formatted;
+  return formatSingleAmount(amount, unit);
 }
 
 function parsePrepMinutes(prepTime: string): number {
@@ -287,33 +291,8 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const handleCreateShoppingList = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newListTitle.trim() || 'Family Shopping List';
-    const merged = new Map<string, ShoppingListItem>();
+    const entries: { ingredient: Ingredient; scale: number; sourceLabel: string }[] = [];
     const sources: string[] = [];
-
-    const addIngredient = (ing: Ingredient, scale: number, sourceLabel: string) => {
-      const normName = ing.name.trim();
-      const normUnit = (ing.unit || '').trim();
-      const key = `${normName.toLowerCase()}__${normUnit.toLowerCase()}`;
-      const scaledAmount = Math.round((Number(ing.amount) || 0) * scale * 100) / 100;
-
-      const existing = merged.get(key);
-      if (existing) {
-        existing.amount = Math.round((existing.amount + scaledAmount) * 100) / 100;
-        if (!existing.sources.includes(sourceLabel)) {
-          existing.sources.push(sourceLabel);
-        }
-      } else {
-        merged.set(key, {
-          key,
-          name: normName,
-          amount: scaledAmount,
-          unit: normUnit,
-          aisle: normalizeAisle(ing.aisle),
-          checked: false,
-          sources: [sourceLabel],
-        });
-      }
-    };
 
     for (const rid of selectedRecipeIds) {
       const recipe = recipes.find((r) => r.id === rid);
@@ -323,24 +302,25 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       const label = `${recipe.emoji || '🍲'} ${recipe.title} (${desired}p)`;
       sources.push(label);
       for (const ing of recipe.ingredients) {
-        addIngredient(ing, scale, recipe.title);
+        entries.push({ ingredient: ing, scale, sourceLabel: recipe.title });
       }
     }
 
     for (const base of enabledBases) {
       sources.push(`${base.emoji || '🧺'} ${base.name}`);
       for (const ing of base.items) {
-        addIngredient(ing, 1, base.name);
+        entries.push({ ingredient: ing, scale: 1, sourceLabel: base.name });
       }
     }
 
+    const items = buildMergedShoppingItems(entries);
     const id = `list-${Date.now()}`;
     const now = new Date().toISOString();
     const newList: ShoppingList = {
       id,
       title,
       sources,
-      items: Array.from(merged.values()),
+      items,
       createdBy: member.uid,
       createdByName: member.displayName || member.email,
       createdAt: now,
@@ -356,6 +336,23 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       onNotify(`Created shared list "${title}"!`);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `shoppingLists/${id}`);
+    }
+  };
+
+  const handleRefreshShoppingList = async (list: ShoppingList) => {
+    const { items, matchedSources } = rebuildListFromCurrentData(list, recipes, bases);
+    if (matchedSources === 0) {
+      onNotify('Could not match recipes or bases on this list to refresh.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'shoppingLists', list.id), {
+        items,
+        updatedAt: new Date().toISOString(),
+      });
+      onNotify(`Refreshed "${list.title}" (${items.length} merged items).`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `shoppingLists/${list.id}`);
     }
   };
 
@@ -441,7 +438,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       if (!items?.length) continue;
       lines.push(`— ${AISLE_ICONS[aisle] || '•'} ${aisle} —`);
       for (const item of items) {
-        lines.push(`☐ ${item.name} (${formatAmount(item.amount, item.unit)})`);
+        lines.push(`☐ ${item.name} (${formatShoppingItemAmount(item)})`);
       }
       lines.push('');
     }
@@ -1481,6 +1478,17 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      {currentList.sources.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRefreshShoppingList(currentList)}
+                          title="Rebuild items from current recipes, bases, and merged units"
+                          className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Refresh List
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleCopyList(currentList)}
@@ -1593,7 +1601,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                             <button
                               type="button"
                               onClick={() => handleToggleListItem(currentList, item.key)}
-                              className="flex min-h-[40px] flex-1 items-center gap-3 text-left"
+                              className="flex min-h-[40px] min-w-0 flex-1 items-center gap-3 text-left"
                             >
                               <span
                                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
@@ -1604,11 +1612,22 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                               >
                                 {item.checked && <Check className="h-4 w-4" />}
                               </span>
-                              <span className={item.checked ? 'text-stone-400 line-through' : 'text-stone-900'}>
-                                <span className="font-medium">{item.name}</span>
-                                <span className="ml-2 text-xs text-stone-500">
-                                  {formatAmount(item.amount, item.unit)}
+                              <span
+                                className={`min-w-0 ${item.checked ? 'text-stone-400 line-through' : 'text-stone-900'}`}
+                              >
+                                <span className="flex flex-wrap items-baseline gap-x-2">
+                                  <span className="font-medium">{item.name}</span>
+                                  <span className="text-xs text-stone-500">
+                                    {formatShoppingItemAmount(item)}
+                                  </span>
                                 </span>
+                                {item.sources && item.sources.length > 0 && (
+                                  <span className="mt-0.5 block truncate text-[11px] font-normal text-stone-400">
+                                    {item.sources.length <= 3
+                                      ? item.sources.join(' · ')
+                                      : `${item.sources.slice(0, 2).join(' · ')} +${item.sources.length - 2} more`}
+                                  </span>
+                                )}
                               </span>
                             </button>
                             <button
