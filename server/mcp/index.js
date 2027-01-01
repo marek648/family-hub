@@ -42,6 +42,15 @@ const limit = (max, windowMs) =>
     message: { error: 'temporarily_unavailable', error_description: 'Too many requests.' },
   });
 
+/** Some OAuth libraries send client_id in a Basic header even when there is no client secret. */
+function withClientId(req) {
+  const body = req.body ?? {};
+  const basic = /^Basic\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
+  if (body.client_id || !basic) return body;
+  const [clientId] = Buffer.from(basic, 'base64').toString('utf8').split(':');
+  return { ...body, client_id: clientId };
+}
+
 /** Runs an OAuth endpoint and maps failures to RFC 6749 error bodies. */
 const oauthEndpoint = (fn) => async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -128,7 +137,7 @@ export function createMcpRouter({ db, authorizeFamilyMember }) {
     '/oauth/token',
     limit(300, 15 * MINUTE),
     form,
-    oauthEndpoint(async (req, res) => res.json(await store.exchangeToken(req.body)))
+    oauthEndpoint(async (req, res) => res.json(await store.exchangeToken(withClientId(req))))
   );
   router.post(
     '/oauth/revoke',

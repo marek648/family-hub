@@ -15,11 +15,13 @@ Private family web hub for **Recipes & Shared Grocery Lists**, **Winter Trips**,
 4. **Settlements & Balances**: Track trip expenses, fair shares, minimal settlement transfers, and paid status (starting with `SkiWelt - 12-2026`).
 
 ## AI Assistants (MCP)
-Family Hub is also a remote [MCP](https://modelcontextprotocol.io) server at `https://<your-domain>/mcp`, so Claude and other assistants can do what the app does.
+Family Hub is also a remote [MCP](https://modelcontextprotocol.io) server at `https://<your-domain>/mcp`, so Claude, Codex, Antigravity and other assistants can do what the app does.
 
 **Connect**
-- Until someone has connected an assistant, the app shows them a **Connect Claude** banner and a pulsing robot icon. The button opens Claude with the connector already filled in; they confirm it there and press **Allow access**.
+- Until someone has connected an assistant, the app shows them a **Connect your AI** banner and a pulsing robot icon. Its button opens Claude with the connector already filled in; they confirm it there and press **Allow access**.
 - Claude Code: `claude mcp add --transport http family-hub https://<your-domain>/mcp`, then `/mcp` to sign in.
+- Codex: `codex mcp add family-hub --url https://<your-domain>/mcp`. The browser opens for sign-in.
+- Antigravity: `agy mcp add family-hub https://<your-domain>/mcp`, then **Authenticate** in MCP Servers (or `/mcp` in the terminal) and paste back the code.
 - Other assistants: add the `/mcp` address as a remote MCP server.
 
 The robot icon leads to `/connect`, with these steps and the list of connected assistants (with a Disconnect button).

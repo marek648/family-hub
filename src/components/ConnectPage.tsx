@@ -226,6 +226,113 @@ const CopyField: React.FC<{ label: string; value: string }> = ({ label, value })
   );
 };
 
+const ASSISTANTS = ['Claude', 'Codex', 'Antigravity', 'Other'] as const;
+const STEPS = 'mt-4 list-decimal space-y-1 pl-5 text-sm text-stone-700';
+const NOTE = 'mt-3 text-sm text-stone-600';
+
+const AssistantSteps: React.FC<{ serverUrl: string }> = ({ serverUrl }) => {
+  const [assistant, setAssistant] = useState<(typeof ASSISTANTS)[number]>('Claude');
+  return (
+    <>
+      <div
+        role="group"
+        aria-label="Your assistant"
+        className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1 sm:grid-cols-4"
+      >
+        {ASSISTANTS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={assistant === name}
+            onClick={() => setAssistant(name)}
+            className={`min-h-[44px] rounded-lg text-sm font-semibold transition ${
+              assistant === name
+                ? 'bg-white text-stone-900 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+
+      {assistant === 'Claude' && (
+        <>
+          <ol className={STEPS}>
+            <li>Press the button. Claude opens with everything filled in.</li>
+            <li>
+              Press <strong>Add</strong>, then <strong>Connect</strong> if Claude asks.
+            </li>
+            <li>
+              Press <strong>Allow access</strong> back here in Family Hub.
+            </li>
+          </ol>
+          <a
+            href={claudeInstallUrl(serverUrl)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${PRIMARY_BUTTON} mt-5 w-full`}
+          >
+            Connect Claude
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+          </a>
+          <CopyField
+            label="Claude Code: run this, then type /mcp to sign in"
+            value={`claude mcp add --transport http family-hub ${serverUrl}`}
+          />
+        </>
+      )}
+
+      {assistant === 'Codex' && (
+        <>
+          <ol className={STEPS}>
+            <li>Run this command in a terminal. Your browser opens.</li>
+            <li>
+              Press <strong>Allow access</strong>.
+            </li>
+          </ol>
+          <CopyField label="Command" value={`codex mcp add family-hub --url ${serverUrl}`} />
+          <p className={NOTE}>
+            Without a terminal: in the app, open Settings → MCP servers → Add server, choose
+            Streamable HTTP, paste the address, save, restart and press Authenticate.
+          </p>
+          <CopyField label="Address" value={serverUrl} />
+        </>
+      )}
+
+      {assistant === 'Antigravity' && (
+        <>
+          <ol className={STEPS}>
+            <li>Run this command in a terminal.</li>
+            <li>
+              In Antigravity, press <strong>Authenticate</strong> next to family-hub in MCP Servers.
+              In its terminal version, type /mcp first.
+            </li>
+            <li>
+              Press <strong>Allow access</strong>, then copy the code you get into Antigravity.
+            </li>
+          </ol>
+          <CopyField label="Command" value={`agy mcp add family-hub ${serverUrl}`} />
+          <p className={NOTE}>
+            Without a terminal: open Plugins → Installed → MCP Servers → Add MCP Server → Custom
+            and paste the address.
+          </p>
+          <CopyField label="Address" value={serverUrl} />
+        </>
+      )}
+
+      {assistant === 'Other' && (
+        <>
+          <p className={NOTE}>
+            Add this address as a remote MCP server (Streamable HTTP), then sign in when asked.
+          </p>
+          <CopyField label="Address" value={serverUrl} />
+        </>
+      )}
+    </>
+  );
+};
+
 const Connections: React.FC<{ user: User; onError: (msg: string | null) => void }> = ({
   user,
   onError,
@@ -252,41 +359,21 @@ const Connections: React.FC<{ user: User; onError: (msg: string | null) => void 
     <>
       <h1 className="flex items-center gap-2 text-xl font-bold text-stone-900">
         {connected && <CheckCircle2 className="h-5 w-5 text-[#1f6f54]" aria-hidden="true" />}
-        {connected ? 'Your assistant is connected' : 'Connect Claude to Family Hub'}
+        {connected ? 'Your assistant is connected' : 'Connect your AI to Family Hub'}
       </h1>
       {status && (
         <>
-          {!connected && (
-            <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-stone-700">
-              <li>Press the button. Claude opens with everything filled in.</li>
-              <li>
-                Press <strong>Add</strong>, then <strong>Connect</strong> if Claude asks.
-              </li>
-              <li>
-                Press <strong>Allow access</strong> back here in Family Hub.
-              </li>
-            </ol>
+          {connected ? (
+            <details className="group mt-4">
+              <summary className="flex min-h-[44px] cursor-pointer items-center gap-1.5 text-sm font-semibold text-stone-700">
+                <ChevronRight className="h-4 w-4 transition group-open:rotate-90" aria-hidden="true" />
+                Connect another
+              </summary>
+              <AssistantSteps serverUrl={status.serverUrl} />
+            </details>
+          ) : (
+            <AssistantSteps serverUrl={status.serverUrl} />
           )}
-          <a
-            href={claudeInstallUrl(status.serverUrl)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`${connected ? SECONDARY_BUTTON : PRIMARY_BUTTON} mt-5 w-full`}
-          >
-            {connected ? 'Connect Claude again' : 'Connect Claude'}
-            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-          </a>
-          <details className="group mt-4 text-sm text-stone-700">
-            <summary className="flex min-h-[44px] cursor-pointer items-center gap-1.5 font-semibold">
-              <ChevronRight className="h-4 w-4 transition group-open:rotate-90" aria-hidden="true" />
-              Claude Code or another assistant
-            </summary>
-            <CopyField
-              label="Claude Code: run this, then type /mcp to sign in"
-              value={`claude mcp add --transport http family-hub ${status.serverUrl}`}
-            />
-            <CopyField label="Other assistants: add this MCP address" value={status.serverUrl} />
-          </details>
         </>
       )}
 

@@ -128,6 +128,35 @@ test('consent needs a signed-in family member and works once', async () => {
   assert.equal(new URL(denied.redirectTo).searchParams.get('error'), 'access_denied');
 });
 
+// What each assistant registers, as sent by Codex 0.177 and documented by Antigravity.
+for (const client of [
+  { client_name: 'Codex', redirect_uris: ['http://127.0.0.1:59443/callback'], token_endpoint_auth_method: 'none', application_type: 'native', scope: 'family-hub' },
+  { client_name: 'Google Antigravity', redirect_uris: ['https://antigravity.google/oauth-callback'] },
+  { client_name: 'Google Antigravity Remote', redirect_uris: ['https://antigravity.google.com/oauth/callback'] },
+]) {
+  test(`${client.client_name} can connect`, async () => {
+    const { status, body } = await register(client);
+    assert.equal(status, 201);
+    const [redirectUri] = client.redirect_uris;
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const start = await fetch(`${app.url}/oauth/authorize?${new URLSearchParams({
+      client_id: body.client_id, redirect_uri: redirectUri, response_type: 'code', state: 's',
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256', scope: 'family-hub', resource: `${app.url}/mcp`,
+    })}`, { redirect: 'manual' });
+    const requestId = new URL(start.headers.get('location')).searchParams.get('request');
+    const approved = await fetch(`${app.url}/api/mcp/requests/${requestId}/approve`, { method: 'POST', headers: bearer(owner.idToken) });
+    const callback = new URL((await approved.json()).redirectTo);
+    assert.equal(callback.origin + callback.pathname, redirectUri);
+    // client_id in a Basic header, the first thing Go's OAuth library tries
+    const token = await post('/oauth/token', {
+      grant_type: 'authorization_code', code: callback.searchParams.get('code'), code_verifier: verifier, redirect_uri: redirectUri,
+    }, { authorization: `Basic ${Buffer.from(`${body.client_id}:`).toString('base64')}` });
+    assert.equal(token.status, 200);
+    assert.ok((await token.json()).refresh_token);
+  });
+}
+
 test('codes need the right verifier, client and redirect URI, and replay kills the grant', async () => {
   const flow = await getCode();
   for (const wrong of [{ code_verifier: 'x'.repeat(43) }, { client_id: 'other' }, { redirect_uri: 'http://localhost/x' }]) {

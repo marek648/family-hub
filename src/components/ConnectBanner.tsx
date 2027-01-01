@@ -17,7 +17,7 @@ export const ConnectBanner: React.FC<{ serverUrl: string; onHide: () => void }> 
       </div>
       <div>
         <h2 id="connect-banner-title" className="text-base font-bold">
-          Connect Claude to Family Hub
+          Connect your AI to Family Hub
         </h2>
         <p className="mt-0.5 text-sm text-emerald-50">
           Then just ask it to plan a shopping list, add a recipe or split trip costs.
@@ -38,7 +38,7 @@ export const ConnectBanner: React.FC<{ serverUrl: string; onHide: () => void }> 
         href="/connect"
         className="inline-flex min-h-[44px] items-center text-sm font-semibold underline underline-offset-2"
       >
-        How it works
+        Codex or Antigravity
       </a>
     </div>
     <button
