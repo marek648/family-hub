@@ -17,11 +17,11 @@ export const AISLES = [
   'Pasta, Rice & Dry Goods',
   'Sauces, Condiments & Canned',
   'Bakery',
+  'Frozen',
   'Meat, Fish & Cheese',
   'Dairy & Eggs',
   'Hygiene & Household',
   'Beverages',
-  'Frozen',
   'Pharmacy',
 ] as const;
 
