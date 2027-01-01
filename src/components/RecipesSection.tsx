@@ -17,6 +17,9 @@ import {
   ListChecks,
   Package,
   Upload,
+  Pencil,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import { doc, setDoc, deleteDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -97,13 +100,19 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [activeListId, setActiveListId] = useState<string | null>(initialListId || null);
 
   const [viewingRecipe, setViewingRecipe] = useState<Recipe | null>(null);
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [showAddRecipe, setShowAddRecipe] = useState(false);
   const [showCreateListModal, setShowCreateListModal] = useState(false);
   const [newListTitle, setNewListTitle] = useState('');
   const [extraItemName, setExtraItemName] = useState('');
   const [extraItemAisle, setExtraItemAisle] = useState<string>('Pantry');
 
-  // Add Recipe form state
+  const activeViewingRecipe = useMemo(
+    () => (viewingRecipe ? recipes.find((r) => r.id === viewingRecipe.id) || viewingRecipe : null),
+    [viewingRecipe, recipes]
+  );
+
+  // Add / Edit Recipe form state
   const [formTitle, setFormTitle] = useState('');
   const [formEmoji, setFormEmoji] = useState('🍲');
   const [formCategory, setFormCategory] = useState<string>('Dinner');
@@ -112,10 +121,10 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [formHealthRating, setFormHealthRating] = useState(4);
   const [formHealthNote, setFormHealthNote] = useState('');
   const [formDescription, setFormDescription] = useState('');
-  const [formIngredients, setFormIngredients] = useState<Ingredient[]>([
-    { name: '', amount: 100, unit: 'g', aisle: 'Produce' },
-  ]);
-  const [formStepsText, setFormStepsText] = useState('');
+  const [formIngredients, setFormIngredients] = useState<
+    { name: string; amount: string; unit: string; aisle: string }[]
+  >([{ name: '', amount: '100', unit: 'g', aisle: 'Produce' }]);
+  const [formSteps, setFormSteps] = useState<string[]>(['']);
   const [formPhotoFile, setFormPhotoFile] = useState<File | null>(null);
   const [savingRecipe, setSavingRecipe] = useState(false);
 
@@ -390,57 +399,143 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     });
   };
 
-  const saveRecipeRecord = async (driveImageId?: string) => {
-    const id = `${slugify(formTitle)}-${Date.now().toString(36).slice(-4)}`;
-    const now = new Date().toISOString();
-    const cleanIngredients = formIngredients
-      .filter((i) => i.name.trim())
-      .map((i) => ({
-        name: i.name.trim(),
-        amount: Number(i.amount) || 1,
-        unit: i.unit.trim() || 'pcs',
-        aisle: i.aisle || 'Pantry',
-      }));
-    const cleanSteps = formStepsText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
+  const resetRecipeForm = () => {
+    setEditingRecipe(null);
+    setFormTitle('');
+    setFormEmoji('🍲');
+    setFormCategory('Dinner');
+    setFormPrepTime('25 min');
+    setFormServings(2);
+    setFormHealthRating(4);
+    setFormHealthNote('');
+    setFormDescription('');
+    setFormIngredients([{ name: '', amount: '100', unit: 'g', aisle: 'Produce' }]);
+    setFormSteps(['']);
+    setFormPhotoFile(null);
+  };
 
+  const openAddRecipeModal = () => {
+    resetRecipeForm();
+    setShowAddRecipe(true);
+  };
+
+  const openEditRecipeModal = (recipe: Recipe) => {
+    setEditingRecipe(recipe);
+    setFormTitle(recipe.title || '');
+    setFormEmoji(recipe.emoji || '🍲');
+    setFormCategory(recipe.category || 'Dinner');
+    setFormPrepTime(recipe.prepTime || '25 min');
+    setFormServings(recipe.servings || 2);
+    setFormHealthRating(recipe.healthRating || 4);
+    setFormHealthNote(recipe.healthNote || '');
+    setFormDescription(recipe.description || '');
+    setFormIngredients(
+      recipe.ingredients.length
+        ? recipe.ingredients.map((i) => ({
+            name: i.name,
+            amount: String(i.amount ?? 1),
+            unit: i.unit || '',
+            aisle: i.aisle || 'Pantry',
+          }))
+        : [{ name: '', amount: '100', unit: 'g', aisle: 'Produce' }]
+    );
+    setFormSteps(recipe.steps.length ? [...recipe.steps] : ['']);
+    setFormPhotoFile(null);
+    setShowAddRecipe(true);
+  };
+
+  const closeRecipeForm = () => {
+    setShowAddRecipe(false);
+    setEditingRecipe(null);
+    setFormPhotoFile(null);
+  };
+
+  const moveFormStep = (idx: number, delta: -1 | 1) => {
+    setFormSteps((prev) => {
+      const target = idx + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  };
+
+  const saveRecipeRecord = async (driveImageId?: string) => {
+    const isEditing = Boolean(editingRecipe);
+    const id = editingRecipe
+      ? editingRecipe.id
+      : `${slugify(formTitle)}-${Date.now().toString(36).slice(-4)}`;
+    const now = new Date().toISOString();
+    const cleanIngredients: Ingredient[] = formIngredients
+      .filter((i) => i.name.trim())
+      .slice(0, 60)
+      .map((i) => {
+        const parsed = Number(i.amount);
+        return {
+          name: i.name.trim(),
+          amount: Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
+          unit: i.unit.trim() || 'pcs',
+          aisle: i.aisle || 'Pantry',
+        };
+      });
+    const cleanSteps = formSteps
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 40);
+
+    const resolvedDriveImageId = driveImageId || editingRecipe?.driveImageId;
+
+    // Preserve immutable fields (id, createdBy, createdAt) on update for Firestore rules
     const recipeDoc: Recipe = {
       id,
-      title: formTitle.trim(),
-      emoji: formEmoji.trim() || '🍲',
-      category: formCategory,
-      prepTime: formPrepTime.trim() || '25 min',
-      servings: Math.max(1, Number(formServings) || 2),
+      title: formTitle.trim().slice(0, 140),
+      emoji: (formEmoji.trim() || '🍲').slice(0, 16),
+      category: formCategory.slice(0, 40),
+      prepTime: (formPrepTime.trim() || '25 min').slice(0, 40),
+      servings: Math.min(50, Math.max(1, Number(formServings) || 2)),
       healthRating: Math.min(5, Math.max(1, Number(formHealthRating) || 4)),
-      healthNote: formHealthNote.trim(),
-      description: formDescription.trim() || 'Family recipe',
-      ingredients: cleanIngredients.length ? cleanIngredients : [{ name: 'Main ingredient', amount: 1, unit: 'pcs', aisle: 'Pantry' }],
+      healthNote: formHealthNote.trim().slice(0, 240),
+      description: (formDescription.trim() || 'Family recipe').slice(0, 400),
+      ingredients: cleanIngredients.length
+        ? cleanIngredients
+        : [{ name: 'Main ingredient', amount: 1, unit: 'pcs', aisle: 'Pantry' }],
       steps: cleanSteps.length ? cleanSteps : ['Prepare and enjoy!'],
-      ...(driveImageId ? { driveImageId } : {}),
-      createdBy: member.uid,
-      createdByName: member.displayName || member.email,
-      createdAt: now,
+      ...(editingRecipe?.image ? { image: editingRecipe.image } : {}),
+      ...(resolvedDriveImageId ? { driveImageId: resolvedDriveImageId } : {}),
+      createdBy: editingRecipe?.createdBy || member.uid,
+      ...(editingRecipe?.createdByName
+        ? { createdByName: editingRecipe.createdByName }
+        : !isEditing
+          ? { createdByName: member.displayName || member.email }
+          : {}),
+      ...(editingRecipe?.createdAt
+        ? { createdAt: editingRecipe.createdAt }
+        : !isEditing
+          ? { createdAt: now }
+          : {}),
       updatedAt: now,
     };
 
     try {
       await setDoc(doc(db, 'recipes', id), recipeDoc);
+      if (viewingRecipe?.id === id) {
+        setViewingRecipe(recipeDoc);
+      }
       setShowAddRecipe(false);
-      setFormTitle('');
-      setFormDescription('');
-      setFormHealthNote('');
-      setFormStepsText('');
-      setFormPhotoFile(null);
-      setFormIngredients([{ name: '', amount: 100, unit: 'g', aisle: 'Produce' }]);
-      onNotify(`Added recipe "${recipeDoc.title}"!`);
+      resetRecipeForm();
+      onNotify(
+        isEditing ? `Saved changes to "${recipeDoc.title}"!` : `Added recipe "${recipeDoc.title}"!`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `recipes/${id}`);
+      handleFirestoreError(
+        err,
+        isEditing ? OperationType.UPDATE : OperationType.CREATE,
+        `recipes/${id}`
+      );
     }
   };
 
-  const handleSubmitNewRecipe = async (e: React.FormEvent) => {
+  const handleSubmitRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim()) return;
 
@@ -450,7 +545,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
         actionDescription: 'Upload photo to your shared family-hub Recipes/images Drive folder and save recipe.',
         targetLabel: formPhotoFile.name,
         itemCount: 1,
-        confirmLabel: 'Upload & Save Recipe',
+        confirmLabel: editingRecipe ? 'Upload & Save Changes' : 'Upload & Save Recipe',
         onConfirm: async () => {
           setSavingRecipe(true);
           try {
@@ -691,7 +786,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setShowAddRecipe(true)}
+            onClick={openAddRecipeModal}
             className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1f6f54] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#175741]"
           >
             <Plus className="h-4 w-4" />
@@ -872,6 +967,15 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                         >
                           {selected ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                           {selected ? 'Selected' : 'Add to List'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditRecipeModal(recipe)}
+                          aria-label={`Edit ${recipe.title}`}
+                          title="Edit recipe"
+                          className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-stone-200 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                        >
+                          <Pencil className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
@@ -1289,7 +1393,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       )}
 
       {/* RECIPE DETAIL MODAL */}
-      {viewingRecipe && (
+      {activeViewingRecipe && (
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
@@ -1298,9 +1402,9 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
             <div className="relative h-52 w-full shrink-0 bg-stone-100">
               <DriveImage
-                fileId={viewingRecipe.driveImageId}
-                alt={viewingRecipe.title}
-                fallbackEmoji={viewingRecipe.emoji || '🍲'}
+                fileId={activeViewingRecipe.driveImageId}
+                alt={activeViewingRecipe.title}
+                fallbackEmoji={activeViewingRecipe.emoji || '🍲'}
                 className="h-full w-full"
                 driveConnected={driveConnected}
               />
@@ -1317,22 +1421,22 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
             <div className="flex-1 overflow-y-auto p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-700">
-                  {viewingRecipe.category}
+                  {activeViewingRecipe.category}
                 </span>
                 <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
-                  🌿 Health {viewingRecipe.healthRating}/5
+                  🌿 Health {activeViewingRecipe.healthRating}/5
                 </span>
-                <span className="text-xs text-stone-500">⏱ {viewingRecipe.prepTime}</span>
+                <span className="text-xs text-stone-500">⏱ {activeViewingRecipe.prepTime}</span>
               </div>
 
               <h2 className="mt-2 text-2xl font-bold text-stone-900">
-                {viewingRecipe.emoji} {viewingRecipe.title}
+                {activeViewingRecipe.emoji} {activeViewingRecipe.title}
               </h2>
-              <p className="mt-1 text-sm text-stone-600">{viewingRecipe.description}</p>
+              <p className="mt-1 text-sm text-stone-600">{activeViewingRecipe.description}</p>
 
-              {viewingRecipe.healthNote && (
+              {activeViewingRecipe.healthNote && (
                 <div className="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
-                  🌿 {viewingRecipe.healthNote}
+                  🌿 {activeViewingRecipe.healthNote}
                 </div>
               )}
 
@@ -1345,7 +1449,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                     onClick={() =>
                       setRecipeServings((prev) => ({
                         ...prev,
-                        [viewingRecipe.id]: Math.max(1, getServingsFor(viewingRecipe) - 1),
+                        [activeViewingRecipe.id]: Math.max(1, getServingsFor(activeViewingRecipe) - 1),
                       }))
                     }
                     className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white font-bold text-stone-800"
@@ -1353,14 +1457,14 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                     −
                   </button>
                   <strong className="min-w-[24px] text-center text-base">
-                    {getServingsFor(viewingRecipe)}
+                    {getServingsFor(activeViewingRecipe)}
                   </strong>
                   <button
                     type="button"
                     onClick={() =>
                       setRecipeServings((prev) => ({
                         ...prev,
-                        [viewingRecipe.id]: getServingsFor(viewingRecipe) + 1,
+                        [activeViewingRecipe.id]: getServingsFor(activeViewingRecipe) + 1,
                       }))
                     }
                     className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white font-bold text-stone-800"
@@ -1375,9 +1479,9 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 Ingredients
               </h3>
               <ul className="mt-2 divide-y divide-stone-100">
-                {viewingRecipe.ingredients.map((ing, i) => {
+                {activeViewingRecipe.ingredients.map((ing, i) => {
                   const scale =
-                    getServingsFor(viewingRecipe) / Math.max(1, viewingRecipe.servings || 1);
+                    getServingsFor(activeViewingRecipe) / Math.max(1, activeViewingRecipe.servings || 1);
                   return (
                     <li key={`${ing.name}-${i}`} className="flex items-center justify-between py-2 text-sm">
                       <span className="text-stone-800">{ing.name}</span>
@@ -1394,7 +1498,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 Preparation Steps
               </h3>
               <ol className="mt-2 space-y-2.5 text-sm leading-relaxed text-stone-700">
-                {viewingRecipe.steps.map((step, i) => (
+                {activeViewingRecipe.steps.map((step, i) => (
                   <li key={i} className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
                       {i + 1}
@@ -1405,24 +1509,32 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
               </ol>
             </div>
 
-            <div className="flex items-center gap-2 border-t border-stone-200 bg-stone-50 p-4">
+            <div className="flex flex-wrap items-center gap-2 border-t border-stone-200 bg-stone-50 p-4">
               <button
                 type="button"
-                onClick={() => requestDeleteRecipe(viewingRecipe)}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-200 bg-white px-4 text-sm font-semibold text-red-600 hover:bg-red-50"
+                onClick={() => requestDeleteRecipe(activeViewingRecipe)}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 text-sm font-semibold text-red-600 hover:bg-red-50"
               >
                 <Trash2 className="h-4 w-4" />
                 Delete
               </button>
               <button
                 type="button"
+                onClick={() => openEditRecipeModal(activeViewingRecipe)}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 text-sm font-semibold text-stone-800 hover:bg-stone-100"
+              >
+                <Pencil className="h-4 w-4" />
+                Edit
+              </button>
+              <button
+                type="button"
                 onClick={() => {
-                  toggleRecipeSelect(viewingRecipe.id);
+                  toggleRecipeSelect(activeViewingRecipe.id);
                   setViewingRecipe(null);
                 }}
                 className="min-h-[44px] flex-1 rounded-xl bg-[#1f6f54] px-4 text-sm font-semibold text-white hover:bg-[#175741]"
               >
-                {selectedRecipeIds.includes(viewingRecipe.id)
+                {selectedRecipeIds.includes(activeViewingRecipe.id)
                   ? 'Remove from Selection'
                   : 'Add to Shopping Selection'}
               </button>
@@ -1431,29 +1543,32 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
         </div>
       )}
 
-      {/* ADD RECIPE MODAL */}
+      {/* ADD / EDIT RECIPE MODAL */}
       {showAddRecipe && (
         <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
           <form
-            onSubmit={handleSubmitNewRecipe}
+            onSubmit={handleSubmitRecipe}
             className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
           >
             <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
-              <h2 className="text-lg font-bold text-stone-900">Add New Family Recipe</h2>
+              <h2 className="text-lg font-bold text-stone-900">
+                {editingRecipe ? `Edit Recipe` : 'Add New Family Recipe'}
+              </h2>
               <button
                 type="button"
-                onClick={() => setShowAddRecipe(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
+                onClick={closeRecipeForm}
+                aria-label="Close recipe editor"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+            <div className="flex-1 space-y-5 overflow-y-auto p-6">
               <div className="grid gap-3 sm:grid-cols-6">
                 <input
                   type="text"
@@ -1466,6 +1581,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 <input
                   type="text"
                   required
+                  maxLength={140}
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
                   placeholder="Recipe title *"
@@ -1474,6 +1590,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 <select
                   value={formCategory}
                   onChange={(e) => setFormCategory(e.target.value)}
+                  aria-label="Category"
                   className="min-h-[44px] rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm sm:col-span-2"
                 >
                   {RECIPE_CATEGORIES.map((c) => (
@@ -1484,6 +1601,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 </select>
                 <input
                   type="text"
+                  maxLength={40}
                   value={formPrepTime}
                   onChange={(e) => setFormPrepTime(e.target.value)}
                   placeholder="Prep time (e.g. 25 min)"
@@ -1492,15 +1610,17 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 <input
                   type="number"
                   min={1}
-                  max={20}
+                  max={50}
                   value={formServings}
                   onChange={(e) => setFormServings(Number(e.target.value))}
                   placeholder="Servings"
+                  aria-label="Servings"
                   className="min-h-[44px] rounded-xl border border-stone-200 px-3 text-sm"
                 />
                 <select
                   value={formHealthRating}
                   onChange={(e) => setFormHealthRating(Number(e.target.value))}
+                  aria-label="Health rating"
                   className="min-h-[44px] rounded-xl border border-stone-200 bg-stone-50 px-2 text-sm"
                 >
                   {[5, 4, 3, 2, 1].map((n) => (
@@ -1513,6 +1633,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
 
               <input
                 type="text"
+                maxLength={400}
                 value={formDescription}
                 onChange={(e) => setFormDescription(e.target.value)}
                 placeholder="Short 1-sentence description..."
@@ -1520,6 +1641,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
               />
               <input
                 type="text"
+                maxLength={240}
                 value={formHealthNote}
                 onChange={(e) => setFormHealthNote(e.target.value)}
                 placeholder="Optional nutrition note (e.g. High protein, low carb)"
@@ -1530,9 +1652,13 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
               {driveConnected && recipesImagesFolderId && (
                 <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3.5">
                   <label className="flex cursor-pointer items-center gap-3 text-sm text-stone-700">
-                    <Upload className="h-4 w-4 text-[#1f6f54]" />
+                    <Upload className="h-4 w-4 shrink-0 text-[#1f6f54]" />
                     <span className="font-medium">
-                      {formPhotoFile ? formPhotoFile.name : 'Optional: attach recipe photo (uploads to Drive)'}
+                      {formPhotoFile
+                        ? formPhotoFile.name
+                        : editingRecipe?.driveImageId
+                          ? 'Replace recipe photo (optional — current photo kept if blank)'
+                          : 'Optional: attach recipe photo (uploads to Drive)'}
                     </span>
                     <input
                       type="file"
@@ -1544,28 +1670,34 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 </div>
               )}
 
-              {/* Ingredients Builder */}
+              {/* Interactive Ingredients Builder */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <label className="text-xs font-bold tracking-wider text-stone-500 uppercase">
-                    Ingredients
+                    Ingredients ({formIngredients.length})
                   </label>
                   <button
                     type="button"
+                    disabled={formIngredients.length >= 60}
                     onClick={() =>
                       setFormIngredients((prev) => [
                         ...prev,
-                        { name: '', amount: 100, unit: 'g', aisle: 'Pantry' },
+                        { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
                       ])
                     }
-                    className="text-xs font-semibold text-[#1f6f54] hover:underline"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#1f6f54] hover:bg-emerald-50 disabled:opacity-40"
                   >
-                    + Add row
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Ingredient
                   </button>
                 </div>
+
                 <div className="space-y-2">
                   {formIngredients.map((ing, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-1.5">
+                    <div
+                      key={idx}
+                      className="grid grid-cols-12 items-center gap-1.5 rounded-xl border border-stone-100 bg-stone-50/70 p-2"
+                    >
                       <input
                         type="text"
                         value={ing.name}
@@ -1574,21 +1706,25 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                             prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
                           )
                         }
-                        placeholder="Ingredient"
-                        className="col-span-5 min-h-[40px] rounded-lg border border-stone-200 px-2.5 text-xs"
+                        placeholder="Ingredient name"
+                        aria-label={`Ingredient ${idx + 1} name`}
+                        className="col-span-12 min-h-[40px] rounded-lg border border-stone-200 bg-white px-2.5 text-sm sm:col-span-5 sm:text-xs"
                       />
                       <input
                         type="number"
                         step="any"
+                        min="0"
                         value={ing.amount}
                         onChange={(e) =>
                           setFormIngredients((prev) =>
                             prev.map((row, i) =>
-                              i === idx ? { ...row, amount: Number(e.target.value) } : row
+                              i === idx ? { ...row, amount: e.target.value } : row
                             )
                           )
                         }
-                        className="col-span-2 min-h-[40px] rounded-lg border border-stone-200 px-2 text-xs"
+                        placeholder="Qty"
+                        aria-label={`Ingredient ${idx + 1} amount`}
+                        className="col-span-3 min-h-[40px] rounded-lg border border-stone-200 bg-white px-2 text-sm sm:col-span-2 sm:text-xs"
                       />
                       <input
                         type="text"
@@ -1598,8 +1734,9 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                             prev.map((row, i) => (i === idx ? { ...row, unit: e.target.value } : row))
                           )
                         }
-                        placeholder="g"
-                        className="col-span-2 min-h-[40px] rounded-lg border border-stone-200 px-2 text-xs"
+                        placeholder="g / ml / pcs"
+                        aria-label={`Ingredient ${idx + 1} unit`}
+                        className="col-span-3 min-h-[40px] rounded-lg border border-stone-200 bg-white px-2 text-sm sm:col-span-2 sm:text-xs"
                       />
                       <select
                         value={ing.aisle}
@@ -1608,7 +1745,8 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                             prev.map((row, i) => (i === idx ? { ...row, aisle: e.target.value } : row))
                           )
                         }
-                        className="col-span-2 min-h-[40px] rounded-lg border border-stone-200 bg-stone-50 px-1 text-xs"
+                        aria-label={`Ingredient ${idx + 1} aisle`}
+                        className="col-span-4 min-h-[40px] rounded-lg border border-stone-200 bg-white px-1.5 text-xs sm:col-span-2"
                       >
                         {AISLES.map((a) => (
                           <option key={a} value={a}>
@@ -1619,35 +1757,131 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          setFormIngredients((prev) => prev.filter((_, i) => i !== idx))
+                          setFormIngredients((prev) =>
+                            prev.length > 1
+                              ? prev.filter((_, i) => i !== idx)
+                              : [{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]
+                          )
                         }
-                        className="col-span-1 flex items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Remove ingredient ${idx + 1}`}
+                        title="Remove ingredient"
+                        className="col-span-2 flex min-h-[40px] items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600 sm:col-span-1"
                       >
-                        <X className="h-4 w-4" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   ))}
                 </div>
+
+                <button
+                  type="button"
+                  disabled={formIngredients.length >= 60}
+                  onClick={() =>
+                    setFormIngredients((prev) => [
+                      ...prev,
+                      { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                    ])
+                  }
+                  className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white text-xs font-semibold text-[#1f6f54] transition hover:border-[#1f6f54] hover:bg-emerald-50/50 disabled:opacity-40"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Ingredient
+                </button>
               </div>
 
+              {/* Interactive Preparation Steps Builder */}
               <div>
-                <label className="mb-1.5 block text-xs font-bold tracking-wider text-stone-500 uppercase">
-                  Steps (one step per line)
-                </label>
-                <textarea
-                  rows={4}
-                  value={formStepsText}
-                  onChange={(e) => setFormStepsText(e.target.value)}
-                  placeholder={'1. Boil pasta...\n2. Sear chicken...'}
-                  className="w-full rounded-xl border border-stone-200 p-3 text-sm"
-                />
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="text-xs font-bold tracking-wider text-stone-500 uppercase">
+                    Preparation Steps ({formSteps.length})
+                  </label>
+                  <button
+                    type="button"
+                    disabled={formSteps.length >= 40}
+                    onClick={() => setFormSteps((prev) => [...prev, ''])}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#1f6f54] hover:bg-emerald-50 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Step
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {formSteps.map((step, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-start gap-2 rounded-xl border border-stone-200/80 bg-stone-50/70 p-2.5"
+                    >
+                      <span className="mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
+                        {idx + 1}
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={step}
+                        onChange={(e) =>
+                          setFormSteps((prev) =>
+                            prev.map((s, i) => (i === idx ? e.target.value : s))
+                          )
+                        }
+                        placeholder={`Describe step ${idx + 1}...`}
+                        aria-label={`Step ${idx + 1}`}
+                        className="min-h-[44px] flex-1 resize-y rounded-lg border border-stone-200 bg-white p-2 text-sm text-stone-900 focus:border-[#1f6f54] focus:outline-none"
+                      />
+                      <div className="flex shrink-0 flex-col gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveFormStep(idx, -1)}
+                          aria-label={`Move step ${idx + 1} up`}
+                          title="Move up"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-500 hover:bg-stone-100 disabled:opacity-30"
+                        >
+                          <ChevronUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === formSteps.length - 1}
+                          onClick={() => moveFormStep(idx, 1)}
+                          aria-label={`Move step ${idx + 1} down`}
+                          title="Move down"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-500 hover:bg-stone-100 disabled:opacity-30"
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormSteps((prev) =>
+                              prev.length > 1 ? prev.filter((_, i) => i !== idx) : ['']
+                            )
+                          }
+                          aria-label={`Remove step ${idx + 1}`}
+                          title="Remove step"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={formSteps.length >= 40}
+                  onClick={() => setFormSteps((prev) => [...prev, ''])}
+                  className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white text-xs font-semibold text-[#1f6f54] transition hover:border-[#1f6f54] hover:bg-emerald-50/50 disabled:opacity-40"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add New Step
+                </button>
               </div>
             </div>
 
             <div className="flex justify-end gap-2 border-t border-stone-200 bg-stone-50 px-6 py-4">
               <button
                 type="button"
-                onClick={() => setShowAddRecipe(false)}
+                onClick={closeRecipeForm}
                 className="min-h-[44px] rounded-xl border border-stone-200 bg-white px-4 text-sm font-medium text-stone-700"
               >
                 Cancel
@@ -1657,7 +1891,11 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 disabled={savingRecipe}
                 className="min-h-[44px] rounded-xl bg-[#1f6f54] px-5 text-sm font-semibold text-white hover:bg-[#175741] disabled:opacity-50"
               >
-                {savingRecipe ? 'Saving...' : 'Save Recipe'}
+                {savingRecipe
+                  ? 'Saving...'
+                  : editingRecipe
+                    ? 'Save Changes'
+                    : 'Save Recipe'}
               </button>
             </div>
           </form>
