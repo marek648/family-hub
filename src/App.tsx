@@ -376,7 +376,12 @@ export const App: React.FC = () => {
     [loadDriveSectionFolders, syncRecipesFromDrive, syncSettlementsFromDrive]
   );
 
-  // Firebase Auth listener — verifies Drive folder membership automatically on load
+  const verifyDriveAccessRef = useRef(verifyDriveAccess);
+  useEffect(() => {
+    verifyDriveAccessRef.current = verifyDriveAccess;
+  }, [verifyDriveAccess]);
+
+  // Firebase Auth listener — subscribes once and verifies Drive folder membership on auth change
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
       setUser(u);
@@ -400,7 +405,7 @@ export const App: React.FC = () => {
       }
 
       try {
-        await verifyDriveAccess(u);
+        await verifyDriveAccessRef.current(u);
       } catch (err) {
         console.error('Failed to verify member status:', err);
         setMember(null);
@@ -410,7 +415,7 @@ export const App: React.FC = () => {
       }
     });
     return () => unsubAuth();
-  }, [verifyDriveAccess]);
+  }, []);
 
   // Attach Firestore realtime listeners ONLY when user is authenticated & verified Drive member
   useEffect(() => {
