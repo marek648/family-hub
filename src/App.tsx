@@ -564,7 +564,7 @@ export const App: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-[#f8f7f4] pb-24 md:pb-12">
+    <div className="min-h-screen overflow-x-clip bg-[#f8f7f4] pb-24 md:pb-12">
       {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">

@@ -860,20 +860,20 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     <div className="space-y-5">
       {/* Sub-navigation + actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-2xl border border-stone-200 bg-white p-1 shadow-2xs">
+        <div className="grid w-full grid-cols-3 rounded-2xl border border-stone-200 bg-white p-1 shadow-2xs sm:inline-flex sm:w-auto">
           <button
             type="button"
             onClick={() => setSubTab('recipes')}
-            className={`flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${
+            className={`flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold whitespace-nowrap transition sm:gap-2 sm:px-4 sm:text-sm ${
               subTab === 'recipes'
                 ? 'bg-[#1f6f54] text-white shadow-xs'
                 : 'text-stone-600 hover:text-stone-900'
             }`}
           >
-            <UtensilsCrossed className="h-4 w-4" />
-            Recipes
+            <UtensilsCrossed className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            <span>Recipes</span>
             <span
-              className={`rounded-full px-1.5 py-0.5 text-xs ${
+              className={`rounded-full px-1.5 py-0.5 text-[11px] sm:text-xs ${
                 subTab === 'recipes' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
               }`}
             >
@@ -883,16 +883,16 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('bases')}
-            className={`flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${
+            className={`flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold whitespace-nowrap transition sm:gap-2 sm:px-4 sm:text-sm ${
               subTab === 'bases'
                 ? 'bg-[#1f6f54] text-white shadow-xs'
                 : 'text-stone-600 hover:text-stone-900'
             }`}
           >
-            <Package className="h-4 w-4" />
-            Bases
+            <Package className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            <span>Bases</span>
             <span
-              className={`rounded-full px-1.5 py-0.5 text-xs ${
+              className={`rounded-full px-1.5 py-0.5 text-[11px] sm:text-xs ${
                 subTab === 'bases' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
               }`}
             >
@@ -902,16 +902,17 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('lists')}
-            className={`flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${
+            className={`flex min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold whitespace-nowrap transition sm:gap-2 sm:px-4 sm:text-sm ${
               subTab === 'lists'
                 ? 'bg-[#1f6f54] text-white shadow-xs'
                 : 'text-stone-600 hover:text-stone-900'
             }`}
           >
-            <ListChecks className="h-4 w-4" />
-            Shared Lists
+            <ListChecks className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            <span className="sm:hidden">Lists</span>
+            <span className="hidden sm:inline">Shared Lists</span>
             <span
-              className={`rounded-full px-1.5 py-0.5 text-xs ${
+              className={`rounded-full px-1.5 py-0.5 text-[11px] sm:text-xs ${
                 subTab === 'lists' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
               }`}
             >
@@ -920,33 +921,33 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {driveConnected ? (
             <button
               type="button"
               onClick={() => onSyncFromDrive()}
               disabled={syncingDrive}
-              className="flex min-h-[44px] items-center gap-2 rounded-xl border border-stone-200 bg-white px-3.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50 disabled:opacity-50"
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white px-3.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50 disabled:opacity-50 sm:flex-none"
             >
-              <RefreshCw className={`h-4 w-4 ${syncingDrive ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 shrink-0 ${syncingDrive ? 'animate-spin' : ''}`} />
               Sync from Drive
             </button>
           ) : (
             <button
               type="button"
               onClick={onReconnectDrive}
-              className="flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-sm font-medium text-emerald-800 transition hover:bg-emerald-100"
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-sm font-medium text-emerald-800 transition hover:bg-emerald-100 sm:flex-none"
             >
-              <RefreshCw className="h-4 w-4" />
-              Reconnect Drive for Photos
+              <RefreshCw className="h-4 w-4 shrink-0" />
+              Reconnect Drive
             </button>
           )}
           <button
             type="button"
             onClick={openAddRecipeModal}
-            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1f6f54] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#175741]"
+            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#1f6f54] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#175741] sm:flex-none"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             Add Recipe
           </button>
         </div>
@@ -1388,7 +1389,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       {subTab === 'lists' && (
         <div className="grid gap-5 lg:grid-cols-[280px_1fr]">
           {/* Sidebar of saved family shopping lists */}
-          <div className="space-y-2.5">
+          <div className="min-w-0 space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold tracking-wider text-stone-500 uppercase">
                 Family Lists ({shoppingLists.length})
@@ -1432,7 +1433,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           </div>
 
           {/* Active Shopping List Detail */}
-          <div>
+          <div className="min-w-0">
             {!currentList ? (
               <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
                 <p className="text-base font-semibold text-stone-800">Select or create a list</p>
@@ -1541,7 +1542,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                     <select
                       value={extraItemAisle}
                       onChange={(e) => setExtraItemAisle(e.target.value)}
-                      className="min-h-[44px] rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm"
+                      className="min-h-[44px] max-w-full rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm"
                     >
                       {AISLES.map((a) => (
                         <option key={a} value={a}>

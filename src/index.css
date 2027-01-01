@@ -4,11 +4,13 @@
   html {
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
   }
 
   body {
     background-color: #f8f7f4;
     color: #1c1917;
+    overflow-x: clip;
   }
 }
 
