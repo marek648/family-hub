@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { doc, setDoc, deleteDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { AISLES, RECIPE_CATEGORIES } from '../config';
+import { AISLES, AISLE_ICONS, DEFAULT_AISLE, normalizeAisle, RECIPE_CATEGORIES } from '../config';
 import type {
   FamilyMember,
   GroceryBase,
@@ -170,7 +170,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [showCreateListModal, setShowCreateListModal] = useState(false);
   const [newListTitle, setNewListTitle] = useState('');
   const [extraItemName, setExtraItemName] = useState('');
-  const [extraItemAisle, setExtraItemAisle] = useState<string>('Pantry');
+  const [extraItemAisle, setExtraItemAisle] = useState<string>(DEFAULT_AISLE);
 
   const activeViewingRecipe = useMemo(
     () => (viewingRecipe ? recipes.find((r) => r.id === viewingRecipe.id) || viewingRecipe : null),
@@ -188,7 +188,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [formDescription, setFormDescription] = useState('');
   const [formIngredients, setFormIngredients] = useState<
     { name: string; amount: string; unit: string; aisle: string }[]
-  >([{ name: '', amount: '100', unit: 'g', aisle: 'Produce' }]);
+  >([{ name: '', amount: '100', unit: 'g', aisle: 'Vegetables' }]);
   const [formSteps, setFormSteps] = useState<string[]>(['']);
   const [formPhotoFile, setFormPhotoFile] = useState<File | null>(null);
   const [savingRecipe, setSavingRecipe] = useState(false);
@@ -202,7 +202,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [baseFormEnabledDefault, setBaseFormEnabledDefault] = useState(false);
   const [baseFormItems, setBaseFormItems] = useState<
     { name: string; amount: string; unit: string; aisle: string }[]
-  >([{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]);
+  >([{ name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE }]);
   const [savingBase, setSavingBase] = useState(false);
 
   // Quick Add Base & staple form
@@ -213,7 +213,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
   const [stapleName, setStapleName] = useState('');
   const [stapleAmount, setStapleAmount] = useState('1');
   const [stapleUnit, setStapleUnit] = useState('pcs');
-  const [stapleAisle, setStapleAisle] = useState<string>('Pantry');
+  const [stapleAisle, setStapleAisle] = useState<string>(DEFAULT_AISLE);
 
   // Confirmation modal state
   const [confirmState, setConfirmState] = useState<{
@@ -308,7 +308,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           name: normName,
           amount: scaledAmount,
           unit: normUnit,
-          aisle: ing.aisle || 'Pantry',
+          aisle: normalizeAisle(ing.aisle),
           checked: false,
           sources: [sourceLabel],
         });
@@ -430,15 +430,16 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     const byAisle = new Map<string, ShoppingListItem[]>();
     for (const item of list.items) {
       if (item.checked) continue;
-      const arr = byAisle.get(item.aisle) || [];
+      const aisle = normalizeAisle(item.aisle);
+      const arr = byAisle.get(aisle) || [];
       arr.push(item);
-      byAisle.set(item.aisle, arr);
+      byAisle.set(aisle, arr);
     }
     const lines: string[] = [`🛒 ${list.title}`, ''];
     for (const aisle of AISLES) {
       const items = byAisle.get(aisle);
       if (!items?.length) continue;
-      lines.push(`— ${aisle} —`);
+      lines.push(`— ${AISLE_ICONS[aisle] || '•'} ${aisle} —`);
       for (const item of items) {
         lines.push(`☐ ${item.name} (${formatAmount(item.amount, item.unit)})`);
       }
@@ -486,7 +487,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     setFormHealthRating(4);
     setFormHealthNote('');
     setFormDescription('');
-    setFormIngredients([{ name: '', amount: '100', unit: 'g', aisle: 'Produce' }]);
+    setFormIngredients([{ name: '', amount: '100', unit: 'g', aisle: 'Vegetables' }]);
     setFormSteps(['']);
     setFormPhotoFile(null);
   };
@@ -512,9 +513,9 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
             name: i.name,
             amount: String(i.amount ?? 1),
             unit: i.unit || '',
-            aisle: i.aisle || 'Pantry',
+            aisle: normalizeAisle(i.aisle),
           }))
-        : [{ name: '', amount: '100', unit: 'g', aisle: 'Produce' }]
+        : [{ name: '', amount: '100', unit: 'g', aisle: 'Vegetables' }]
     );
     setFormSteps(recipe.steps.length ? [...recipe.steps] : ['']);
     setFormPhotoFile(null);
@@ -552,7 +553,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           name: i.name.trim(),
           amount: Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
           unit: i.unit.trim() || 'pcs',
-          aisle: i.aisle || 'Pantry',
+          aisle: normalizeAisle(i.aisle),
         };
       });
     const cleanSteps = formSteps
@@ -577,7 +578,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
       description: (formDescription.trim() || 'Family recipe').slice(0, 400),
       ingredients: cleanIngredients.length
         ? cleanIngredients
-        : [{ name: 'Main ingredient', amount: 1, unit: 'pcs', aisle: 'Pantry' }],
+        : [{ name: 'Main ingredient', amount: 1, unit: 'pcs', aisle: DEFAULT_AISLE }],
       steps: cleanSteps.length ? cleanSteps : ['Prepare and enjoy!'],
       ...(editingRecipe?.image ? { image: editingRecipe.image } : {}),
       ...(resolvedDriveImageId ? { driveImageId: resolvedDriveImageId } : {}),
@@ -736,7 +737,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     setBaseFormEmoji('🧺');
     setBaseFormDesc('');
     setBaseFormEnabledDefault(false);
-    setBaseFormItems([{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]);
+    setBaseFormItems([{ name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE }]);
     setShowBaseForm(true);
   };
 
@@ -752,9 +753,9 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
             name: i.name,
             amount: String(i.amount ?? 1),
             unit: i.unit || 'pcs',
-            aisle: i.aisle || 'Pantry',
+            aisle: normalizeAisle(i.aisle),
           }))
-        : [{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]
+        : [{ name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE }]
     );
     setShowBaseForm(true);
   };
@@ -781,7 +782,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
           name: i.name.trim(),
           amount: Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
           unit: i.unit.trim() || 'pcs',
-          aisle: i.aisle || 'Pantry',
+          aisle: normalizeAisle(i.aisle),
         };
       });
 
@@ -868,16 +869,16 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
     }
   };
 
-  // Group current shopping list items by aisle
+  // Group current shopping list items by aisle in supermarket walking order
   const groupedListItems = useMemo(() => {
     if (!currentList) return [];
     const groups: { aisle: string; items: ShoppingListItem[] }[] = [];
     for (const aisle of AISLES) {
-      const items = currentList.items.filter((i) => i.aisle === aisle);
+      const items = currentList.items.filter((i) => normalizeAisle(i.aisle) === aisle);
       if (items.length > 0) groups.push({ aisle, items });
     }
     const known = new Set<string>(AISLES);
-    const other = currentList.items.filter((i) => !known.has(i.aisle));
+    const other = currentList.items.filter((i) => !known.has(normalizeAisle(i.aisle)));
     if (other.length > 0) groups.push({ aisle: 'Other', items: other });
     return groups;
   }, [currentList]);
@@ -1580,8 +1581,11 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                 <div className="space-y-3">
                   {groupedListItems.map(({ aisle, items }) => (
                     <div key={aisle} className="rounded-2xl border border-stone-200 bg-white p-4">
-                      <h4 className="mb-2 text-xs font-bold tracking-wider text-stone-500 uppercase">
-                        {aisle} ({items.filter((i) => !i.checked).length}/{items.length})
+                      <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold tracking-wider text-stone-600 uppercase">
+                        <span>{AISLE_ICONS[aisle] || '•'}</span>
+                        <span>
+                          {aisle} ({items.filter((i) => !i.checked).length}/{items.length})
+                        </span>
                       </h4>
                       <ul className="divide-y divide-stone-100">
                         {items.map((item) => (
@@ -1925,7 +1929,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                     onClick={() =>
                       setFormIngredients((prev) => [
                         ...prev,
-                        { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                        { name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE },
                       ])
                     }
                     className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#1f6f54] hover:bg-emerald-50 disabled:opacity-40"
@@ -2003,7 +2007,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                           setFormIngredients((prev) =>
                             prev.length > 1
                               ? prev.filter((_, i) => i !== idx)
-                              : [{ name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' }]
+                              : [{ name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE }]
                           )
                         }
                         aria-label={`Remove ingredient ${idx + 1}`}
@@ -2022,7 +2026,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                   onClick={() =>
                     setFormIngredients((prev) => [
                       ...prev,
-                      { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                      { name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE },
                     ])
                   }
                   className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white text-xs font-semibold text-[#1f6f54] transition hover:border-[#1f6f54] hover:bg-emerald-50/50 disabled:opacity-40"
@@ -2266,7 +2270,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                     onClick={() =>
                       setBaseFormItems((prev) => [
                         ...prev,
-                        { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                        { name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE },
                       ])
                     }
                     className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#1f6f54] hover:bg-emerald-50 disabled:opacity-40"
@@ -2357,7 +2361,7 @@ export const RecipesSection: React.FC<RecipesSectionProps> = ({
                   onClick={() =>
                     setBaseFormItems((prev) => [
                       ...prev,
-                      { name: '', amount: '1', unit: 'pcs', aisle: 'Pantry' },
+                      { name: '', amount: '1', unit: 'pcs', aisle: DEFAULT_AISLE },
                     ])
                   }
                   className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white text-xs font-semibold text-[#1f6f54] transition hover:border-[#1f6f54] hover:bg-emerald-50/50 disabled:opacity-40"
